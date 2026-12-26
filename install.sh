@@ -108,7 +108,8 @@ say "Installing the ringconvert commands (~/.local/bin)"
 for command in ringconvert:ringconvert.app ringconvert-cli:ringconvert.cli; do
     target="$HOME/.local/bin/${command%%:*}"
     install -Dm755 scripts/launcher.py "$target.new"
-    sed -i -e "s|@RINGCONVERT_SRC@|$PWD/src|" -e "s|@RINGCONVERT_MODULE@|${command#*:}|" "$target.new"
+    sed -i -e "s|@RINGCONVERT_SRC@|$PWD/src|" -e "s|@RINGCONVERT_MODULE@|${command#*:}|" \
+        -e "s|@RINGCONVERT_REPAIR@|Run ./install.sh again from the RingConvert folder.|" "$target.new"
     mv -f -- "$target.new" "$target"
 done
 

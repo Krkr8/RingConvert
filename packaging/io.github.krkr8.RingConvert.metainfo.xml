@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<component type="desktop-application">
+  <id>io.github.krkr8.RingConvert</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>RingConvert</name>
+  <summary>Drop a file on a ring of formats to convert it</summary>
+  <developer id="io.github.krkr8">
+    <name>Krkr8</name>
+  </developer>
+  <description>
+    <p>Drag a file and press Shift: a ring of formats opens at the cursor. Drop the file on one to convert it, or press Shift again for the tools.</p>
+    <ul>
+      <li>Converts pictures, PDFs, documents, spreadsheets, presentations, videos and sound</li>
+      <li>Compresses, crops, edits, annotates and redacts, and removes metadata</li>
+      <li>Joins pictures and PDFs into one PDF, and splits a PDF into pages</li>
+      <li>Reads the text of scanned pages</li>
+      <li>Works on your computer: no file is ever uploaded</li>
+    </ul>
+    <p>Run "ringconvert --setup" once after installing. It adds the keyboard shortcut and switches the GNOME Shell extension on.</p>
+  </description>
+  <launchable type="desktop-id">io.github.krkr8.RingConvert.desktop</launchable>
+  <url type="homepage">https://github.com/Krkr8/RingConvert</url>
+  <url type="bugtracker">https://github.com/Krkr8/RingConvert/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The ring of formats</caption>
+      <image>https://raw.githubusercontent.com/Krkr8/RingConvert/main/docs/screenshots/convert-ring.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The ring of tools</caption>
+      <image>https://raw.githubusercontent.com/Krkr8/RingConvert/main/docs/screenshots/tools-ring.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-11-14"/>
+  </releases>
+</component>

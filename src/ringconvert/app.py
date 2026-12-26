@@ -8,7 +8,8 @@
     ringconvert --show     toggle the ring (what the keyboard shortcut runs)
     ringconvert --service  stay resident in the background without a window (autostart)
     ringconvert --settings open the Settings window
-    ringconvert --setup    add the shortcut and switch the Shell extension on (package installs)
+    ringconvert --setup    add the shortcut and switch the Shell extension on (for the Fedora
+                           package); --setup --undo takes them out again
     ringconvert --quit     stop the running instance
 
 Single instance: later launches hand their options and files to the running
@@ -66,6 +67,9 @@ class RingConvertApp(Adw.Application):
                              "Run in the background without showing the ring", None)
         self.add_main_option("settings", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Open the Settings window", None)
+        # Handled in main(); listed here for --help.
+        self.add_main_option("setup", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+                             "Add the shortcut and switch the Shell extension on (--setup --undo: remove)", None)
         self.add_main_option("quit", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Stop the running instance", None)
 
@@ -290,10 +294,10 @@ class RingConvertApp(Adw.Application):
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv if argv is None else argv
-    if argv[1:] == ["--setup"]:
+    if argv[1:2] == ["--setup"]:  # no window, no running instance needed
         from . import firstrun
 
-        return firstrun.main()
+        return firstrun.main(argv[2:])
     return RingConvertApp().run(argv)
 
 

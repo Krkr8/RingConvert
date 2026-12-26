@@ -1,11 +1,12 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""RingConvert launcher. install.sh copies this to ~/.local/bin and fills in the @…@ parts.
+"""RingConvert launcher. install.sh copies this to ~/.local/bin and the Fedora
+package to /usr/bin; both fill in the @…@ parts.
 
-It runs the code straight from the folder install.sh was started in, not from
-a pip package: those live in a folder per Python version, so they vanish when a
-Fedora upgrade brings a new Python. If RingConvert can't start, it says so in a
-notification, because a shortcut or a menu has nowhere else to show an error.
+It runs the code straight from its folder, not from a pip package: those live
+in a folder per Python version, so they vanish when a Fedora upgrade brings a
+new Python. If RingConvert can't start, it says so in a notification, because a
+shortcut or a menu has nowhere else to show an error.
 """
 
 import importlib
@@ -14,10 +15,11 @@ import sys
 
 SOURCE = "@RINGCONVERT_SRC@"
 MODULE = "@RINGCONVERT_MODULE@"
+REPAIR = "@RINGCONVERT_REPAIR@"
 
 
 def complain(reason: str) -> None:
-    text = f"{reason}\nRun ./install.sh again from the RingConvert folder."
+    text = f"{reason}\n{REPAIR}"
     print(f"RingConvert can't start: {text}", file=sys.stderr)
     if sys.stderr.isatty():
         return
