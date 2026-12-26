@@ -11,6 +11,7 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import settings
 from . import text as textmod
 from .errors import RingConvertError
 from .image import ANIMATED, ONE_FRAME_NOTE, Animation, _upright, animation, open_image, pages, save_image
@@ -54,7 +55,8 @@ def _apply(src: Path, render, suffix: str, fmt: str | None = None, keep_metadata
     try:
         # The ICC profile stays so colours don't shift. EXIF orientation is
         # already in the pixels (load).
-        save_image(img, dst, fmt, quality=92, keep_metadata=keep_metadata, frames=frames)
+        save_image(img, dst, fmt, quality=settings.load().image_quality,
+                   keep_metadata=keep_metadata, frames=frames)
     except BaseException:
         discard(dst)
         raise

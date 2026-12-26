@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import subprocess
+
 import pymupdf
 import pytest
 from PIL import Image
 
 from conftest import needs
-from ringconvert.core import convert, metadata, pdf
+from ringconvert.core import convert, metadata, naming, pdf
 from ringconvert.core.detect import detect
+from ringconvert.core.errors import PasswordNeeded, RingConvertError
 
 
 def test_single_page_keeps_name(pdf1):
@@ -226,3 +229,92 @@ def test_arabic_note_is_visible_and_keeps_its_text(pdf1):
     with pymupdf.open(out) as doc:
         [note] = list(doc[0].annots())
         assert note.info["content"] == "مرحبا"
+
+
+# ---------------------------------------------------------------- join and split
+
+
+def test_join_keeps_the_order_across_kinds(pdf3, jpg, png_rgba):
+    with pymupdf.open(pdf3) as doc:
+        doc.set_toc([[1, "Chapter", 2]])
+        doc.saveIncr()
+    seen = []
+    [out] = pdf.join([jpg, pdf3, png_rgba], seen.append).outputs
+    assert out.name == "Photo Joined.pdf" and seen[-1] == 1.0
+    with pymupdf.open(out) as doc:
+        assert doc.page_count == 5
+        assert "Page 1 of the sample" in doc[1].get_text() and "Page 3 of the sample" in doc[3].get_text()
+        assert [len(doc[i].get_images()) for i in (0, 4)] == [1, 1]
+        assert doc.get_toc() == [[1, "Photo", 1], [1, "Report", 2], [2, "Chapter", 3], [1, "Logo", 5]]
+
+
+def test_join_needs_two_files_and_leaves_nothing_on_failure(pdf1, tmp_path):
+    with pytest.raises(RingConvertError, match="two files"):
+        pdf.join([pdf1])
+    broken = tmp_path / "Broken.pdf"
+    broken.write_bytes(b"%PDF-1.7 nonsense")
+    with pytest.raises(RingConvertError, match="Broken.pdf"):
+        pdf.join([pdf1, broken])
+    assert not list(tmp_path.glob("*Joined*"))
+
+
+def test_split(pdf3, pdf1):
+    outs = pdf.split(pdf3).outputs
+    assert [o.name for o in outs] == ["Report 1.pdf", "Report 2.pdf", "Report 3.pdf"]
+    with pymupdf.open(outs[1]) as doc:
+        assert doc.page_count == 1 and "Page 2 of the sample" in doc[0].get_text()
+    with pytest.raises(RingConvertError, match="only one page"):
+        pdf.split(pdf1)
+
+
+# ---------------------------------------------------------------- locked PDFs
+
+
+def test_unlock(pdf_locked):
+    assert pdf.locked(pdf_locked)
+    with pytest.raises(PasswordNeeded):
+        convert(pdf_locked, "png")
+    assert not pdf.unlock(pdf_locked, "wrong")
+    assert pdf.locked(pdf_locked)
+    assert pdf.unlock(pdf_locked, "s3same")
+    assert len(convert(pdf_locked, "png").outputs) == 2
+    pdf.forget([pdf_locked])
+    assert pdf.locked(pdf_locked)
+
+
+@pytest.mark.parametrize("run", [
+    lambda p: convert(p, "txt"),
+    pytest.param(lambda p: convert(p, "docx"), marks=needs("pdf2docx", "docx")),
+    lambda p: metadata.strip(detect(p)),
+    lambda p: pdf.redact(p, [(0, 70, 120, 200, 30)]),
+    lambda p: pdf.annotate(p, [{"type": "rect", "points": [[10, 10], [50, 50]]}]),
+    lambda p: pdf.join([p, p]),
+    lambda p: pdf.split(p),
+    pytest.param(lambda p: _compress_big(p), marks=needs("gs")),
+], ids=["txt", "docx", "strip", "redact", "annotate", "join", "split", "compress"])
+def test_everything_works_once_unlocked(pdf_locked, run, monkeypatch):
+    commands = []
+    popen = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, *a, **k: commands.append((cmd, k.get("env"))) or popen(cmd, *a, **k))
+    pdf.unlock(pdf_locked, "s3same")
+    result = run(pdf_locked)
+    assert result.outputs and "s3same" not in repr(commands)
+    for out in result.outputs:
+        if out.suffix == ".pdf":
+            assert not pdf.locked(out)
+            assert pdf.UNLOCKED_NOTE in result.notes
+
+
+def _compress_big(path):
+    from ringconvert.core import compress
+
+    result = naming.Result()
+    dst = naming.output_path(path, "pdf", " Compressed")
+    compress._pdf(path, dst, result)  # compress() itself drops a copy that isn't smaller
+    result.outputs.append(dst)
+    return result
+
+
+def test_metadata_of_an_unlocked_pdf(pdf_locked):
+    pdf.unlock(pdf_locked, "s3same")
+    assert ("PDF", "pages", "2") in metadata.read(detect(pdf_locked))

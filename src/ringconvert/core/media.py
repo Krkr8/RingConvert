@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from . import backends
+from . import backends, procs, settings
 from .errors import RingConvertError
 from .naming import Result, discard, output_path
 
@@ -37,10 +37,7 @@ _MKV_SUBTITLES = {"subrip", "ass", "ssa", "webvtt", "hdmv_pgs_subtitle", "dvd_su
 
 def probe(src: Path) -> dict:
     exe = backends.require_program("ffprobe")
-    proc = subprocess.run(
-        [exe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(src)],
-        capture_output=True, text=True,
-    )
+    proc = procs.run([exe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(src)])
     if proc.returncode != 0:
         raise RingConvertError(f"Can't read {src.name}: {proc.stderr.strip()[-300:]}")
     return json.loads(proc.stdout)
@@ -73,8 +70,11 @@ def h264_args(quality: int) -> list[str]:
     raise RingConvertError("ffmpeg has no H.264 encoder (install ffmpeg from RPM Fusion)")
 
 
-def video_args(target: str, quality: int = 20, stream: dict | None = None) -> list[str]:
-    """Encoder args for `target`; `stream` (ffprobe's) is the video to encode."""
+def video_args(target: str, quality: int | None = None, stream: dict | None = None) -> list[str]:
+    """Encoder args for `target`; `stream` (ffprobe's) is the video to encode.
+    `quality` is an x264 CRF (default: the user's setting)."""
+    if quality is None:
+        quality = settings.VIDEO_QUALITY[settings.load().video_quality]
     if target == "webm":
         crf = str(min(63, quality + 13))  # VP9's CRF scale sits higher than x264's
         return ["-c:v", "libvpx-vp9", "-crf", crf, "-b:v", "0", "-row-mt", "1",
@@ -126,15 +126,14 @@ def run_ffmpeg(args: list[str], dst: Path, total: float, progress: Progress) -> 
            "-progress", "pipe:1", "-nostats", *args, str(dst)]
     # Errors go to a file: a pipe nobody reads fills up, and ffmpeg then waits forever.
     with tempfile.TemporaryFile("w+", errors="replace") as errors:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors, text=True)
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            if progress and total > 0 and line.startswith("out_time_us="):
-                try:
-                    progress(min(1.0, int(line.split("=", 1)[1]) / 1e6 / total))
-                except ValueError:
-                    pass
-        if proc.wait() != 0:
+        with procs.popen(cmd, stdout=subprocess.PIPE, stderr=errors, text=True) as proc:
+            for line in proc.stdout:
+                if progress and total > 0 and line.startswith("out_time_us="):
+                    try:
+                        progress(min(1.0, int(line.split("=", 1)[1]) / 1e6 / total))
+                    except ValueError:
+                        pass
+        if proc.returncode != 0:
             errors.seek(0)
             raise RingConvertError(f"ffmpeg failed: {errors.read().strip()[-400:]}")
     if progress:

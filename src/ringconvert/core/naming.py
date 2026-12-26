@@ -7,6 +7,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import settings
+
 
 @dataclass
 class Result:
@@ -38,8 +40,16 @@ def downloads_dir() -> Path:
 
 
 def output_dir(src: Path, result: Result | None = None) -> Path:
-    """The source's folder, or ~/Downloads if that folder isn't writable."""
+    """The folder chosen in the settings, else the source's; ~/Downloads if
+    that one isn't writable."""
     folder = src.resolve().parent
+    chosen = settings.load().output_folder
+    if chosen:
+        if os.path.isdir(chosen) and os.access(chosen, os.W_OK | os.X_OK):
+            return Path(chosen)
+        note = f"Can't save to {chosen}, saved next to the original"
+        if result is not None and note not in result.notes:
+            result.notes.append(note)
     if os.access(folder, os.W_OK | os.X_OK):
         return folder
     fallback = downloads_dir()
@@ -79,9 +89,7 @@ def output_path(src: Path, ext: str, suffix: str = "", result: Result | None = N
     return unique_path(output_dir(src, result), src.stem + suffix, ext)
 
 
-def discard(path: Path) -> None:
-    """Remove a reserved/partial output after a failure."""
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
+def discard(*paths: Path) -> None:
+    """Remove reserved/partial outputs after a failure."""
+    for path in paths:
+        path.unlink(missing_ok=True)

@@ -6,9 +6,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from . import image, media, office, pdf
+from . import image, media, office, pdf, procs
 from .detect import IMAGE_FORMATS, FileInfo, detect, targets
-from .errors import Unsupported
+from .errors import Cancelled, Unsupported
 from .naming import Result
 
 Progress = Callable[[float], None] | None
@@ -58,7 +58,10 @@ def convert_many(paths: list[str | Path], target: str, progress: Progress = None
                 progress((i + fraction) / len(paths))
 
         try:
+            procs.check()
             total.extend(convert(path, target, sub))
+        except Cancelled:
+            break  # what is finished stays
         except Exception as exc:  # keep going with the rest of the batch
             failures.append((Path(path), exc))
         sub(1.0)

@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
-from . import backends, media, pdf
+from . import backends, media, pdf, procs
 from .detect import FileInfo
 from .errors import RingConvertError, Unsupported
 from .naming import Result, discard, output_path
@@ -24,6 +23,8 @@ _FILE_GROUPS = {"System", "File", "ExifTool", "Composite"}
 
 
 def read(info: FileInfo) -> list[Tag]:
+    if info.kind == "pdf" and pdf.unlocked(info.path):
+        return pdf.read_metadata(info.path)  # exiftool would need the password
     if backends.which("exiftool"):
         return _exiftool_read(info.path)
     if info.kind == "pdf":
@@ -37,10 +38,7 @@ def read(info: FileInfo) -> list[Tag]:
 
 
 def _exiftool_read(path: Path) -> list[Tag]:
-    proc = subprocess.run(
-        ["exiftool", "-json", "-G1", "-a", "-s", "-n", "-x", "SourceFile", "--", str(path)],
-        capture_output=True, text=True,
-    )
+    proc = procs.run(["exiftool", "-json", "-G1", "-a", "-s", "-n", "-x", "SourceFile", "--", str(path)])
     if proc.returncode != 0:
         raise RingConvertError(f"exiftool failed: {proc.stderr.strip()[-300:]}")
     data = json.loads(proc.stdout or "[{}]")[0]
@@ -93,7 +91,7 @@ def strip(info: FileInfo) -> Result:
     dst = output_path(src, ext, " Clean", result)
     try:
         if info.kind == "pdf":
-            pdf.strip_metadata(src, dst)
+            pdf.strip_metadata(src, dst, result)
         elif info.kind in ("video", "audio"):
             media.strip_metadata(src, dst)
         elif info.format == "bmp":  # exiftool can't write it; re-encoding is lossless
@@ -117,11 +115,8 @@ def strip(info: FileInfo) -> Result:
 def _exiftool_strip(src: Path, dst: Path) -> None:
     # exiftool refuses to write onto an existing file, and ours is reserved.
     dst.unlink()
-    proc = subprocess.run(
-        ["exiftool", "-q", "-all=", "-tagsfromfile", "@", "-Orientation", "-ICC_Profile",
-         "-o", str(dst), "--", str(src)],
-        capture_output=True, text=True,
-    )
+    proc = procs.run(["exiftool", "-q", "-all=", "-tagsfromfile", "@", "-Orientation", "-ICC_Profile",
+                      "-o", str(dst), "--", str(src)])
     if proc.returncode != 0 or not dst.exists():
         dst.touch()  # keep the reservation so the caller's cleanup is uniform
         raise RingConvertError(f"exiftool failed: {proc.stderr.strip()[-300:]}")

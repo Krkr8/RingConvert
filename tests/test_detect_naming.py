@@ -4,7 +4,7 @@ import os
 import pytest
 
 from ringconvert.core import naming
-from ringconvert.core.detect import common_targets, detect, targets, tools
+from ringconvert.core.detect import common_targets, common_tools, detect, targets, tools
 
 
 def test_jpg_ring_menus(jpg):
@@ -49,6 +49,14 @@ def test_batch_menu_is_intersection(jpg, png_rgba, pdf1):
     assert common_targets([detect(jpg), detect(png_rgba)]) == [
         "webp", "heic", "gif", "avif", "bmp", "tiff", "pdf", "docx"]
     assert common_targets([detect(jpg), detect(pdf1)]) == ["png", "tiff", "docx"]
+
+
+def test_join_needs_two_files(jpg, png_rgba, pdf1, docx_file):
+    assert "join" not in common_tools([detect(jpg)])
+    assert common_tools([detect(jpg), detect(pdf1)]) == ["compress", "metadata", "annotate", "redact", "join"]
+    assert common_tools([detect(jpg), detect(png_rgba)])[-1] == "join"
+    assert "join" not in common_tools([detect(jpg), detect(docx_file)])
+    assert "split" in common_tools([detect(pdf1)]) and "split" not in common_tools([detect(jpg)])
 
 
 def test_content_beats_extension(tmp_path, png_rgba):

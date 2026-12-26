@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import backends
+from . import backends, procs
 from .errors import RingConvertError
 from .naming import Result, discard, output_path
 
@@ -60,7 +60,7 @@ def libreoffice(src: Path, target: str, out_dir: Path, kind: str | None = None) 
             "--convert-to", filt, "--outdir", str(out_dir), str(src),
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=LO_TIMEOUT)
+            proc = procs.run(cmd, timeout=LO_TIMEOUT)
         except subprocess.TimeoutExpired as exc:
             raise RingConvertError("LibreOffice timed out") from exc
     finally:
@@ -105,7 +105,7 @@ def pandoc(src: Path, src_fmt: str, target: str, dst: Path) -> None:
         cmd[1:1] = ["--standalone", "--embed-resources", "--metadata", f"title={src.stem}"]
     if target == "md":
         cmd[1:1] = ["--wrap=none"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=src.parent)
+    proc = procs.run(cmd, cwd=src.parent)
     if proc.returncode != 0:
         raise RingConvertError(f"pandoc failed: {proc.stderr.strip()[-400:]}")
 

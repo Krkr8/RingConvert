@@ -8,13 +8,20 @@ from pathlib import Path
 
 import pytest
 
-from ringconvert.core import backends
+from ringconvert.core import backends, settings
 
 
 def needs(*names: str):
     """Skip unless every program/module in `names` is installed."""
     missing = [n for n in names if not (backends.which(n) or backends.has_module(n))]
     return pytest.mark.skipif(bool(missing), reason=f"needs {', '.join(missing)}")
+
+
+@pytest.fixture(autouse=True)
+def private_settings(tmp_path_factory, monkeypatch):
+    """Tests see default settings, not the user's, and never write theirs."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("config")))
+    monkeypatch.setattr(settings, "_overrides", {})
 
 
 def ffmpeg_gen(dst: Path, *args: str) -> Path:
@@ -84,6 +91,21 @@ def pdf1(tmp_path) -> Path:
 @pytest.fixture
 def pdf3(tmp_path) -> Path:
     return _make_pdf(tmp_path / "Report.pdf", 3)
+
+
+@pytest.fixture
+def pdf_locked(tmp_path) -> Path:
+    """Two pages; the password is "s3same"."""
+    import pymupdf
+
+    path = tmp_path / "Locked.pdf"
+    with pymupdf.open(_make_pdf(tmp_path / "plain.tmp.pdf", 2)) as doc:
+        doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="s3same", owner_pw="s3same")
+    (tmp_path / "plain.tmp.pdf").unlink()
+    yield path
+    from ringconvert.core import pdf
+
+    pdf.forget([path])
 
 
 @pytest.fixture

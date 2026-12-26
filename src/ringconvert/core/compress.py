@@ -3,11 +3,10 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from typing import Callable
 
-from . import backends, media
+from . import backends, media, pdf, procs
 from .detect import FileInfo
 from .errors import RingConvertError, Unsupported
 from .image import animation, open_image, pages, save_image
@@ -40,11 +39,16 @@ def _image(src: Path, fmt: str, dst: Path) -> None:
     save_image(img, dst, fmt, quality=IMAGE_QUALITY, keep_metadata=False, optimize=True)
 
 
-def _pdf(src: Path, dst: Path) -> None:
+def _pdf(src: Path, dst: Path, result: Result) -> None:
     gs = backends.require_program("gs")
+    with pdf.plain_copy(src, result) as source:
+        _ghostscript(gs, source, dst)
+
+
+def _ghostscript(gs: str, src: Path, dst: Path) -> None:
     cmd = [gs, "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.6", "-dPDFSETTINGS=/ebook",
            "-dNOPAUSE", "-dBATCH", "-dQUIET", "-dSAFER", f"-sOutputFile={dst}", str(src)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = procs.run(cmd)
     if proc.returncode != 0:
         raise RingConvertError(f"Ghostscript failed: {(proc.stderr or proc.stdout).strip()[-400:]}")
 
@@ -60,7 +64,7 @@ def compress(info: FileInfo, progress: Progress = None) -> Result:
         if info.kind == "image":
             _image(src, info.format, dst)
         elif info.kind == "pdf":
-            _pdf(src, dst)
+            _pdf(src, dst, result)
         else:
             media.compress(src, dst, progress)
     except BaseException:
