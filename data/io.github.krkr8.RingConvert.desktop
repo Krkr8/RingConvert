@@ -14,3 +14,8 @@ Keywords=convert;converter;pdf;image;jpg;png;heic;video;compress;
 StartupNotify=false
 # Started over D-Bus (Activate/Open/notification buttons); Exec stays as the fallback.
 DBusActivatable=true
+Actions=settings;
+
+[Desktop Action settings]
+Name=Settings
+Exec=ringconvert --settings

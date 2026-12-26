@@ -228,3 +228,85 @@ def test_compress_runs_from_the_ring(photo):
 
     result = DIRECT_TOOLS["compress"](photo, lambda _f: None)
     assert result.outputs[0].name == "Photo Compressed.jpg"
+
+
+# ---------------------------------------------------------------- settings and passwords
+
+
+def test_settings_window_round_trip(app, tmp_path):
+    from ringconvert.core import settings
+    from ringconvert.dialogs.settings import FOLDER, SettingsDialog
+
+    dialog = SettingsDialog(app)
+    assert dialog.current() == settings.Settings()
+    dialog.quality.set_value(75)
+    dialog.dpi.set_value("300")
+    dialog.video.set_value("Balanced")
+    dialog.folder = str(tmp_path)
+    dialog.place.set_value(FOLDER)
+    dialog._show_folder()
+    dialog.apply()
+    saved = settings.Settings(75, 300, "balanced", str(tmp_path))
+    assert settings.load() == saved
+    again = SettingsDialog(app)
+    assert again.current() == saved
+    again.reset()
+    assert again.current() == settings.Settings()
+    assert settings.load() == saved  # Defaults only counts once saved
+
+
+def test_settings_need_a_folder_when_one_is_asked_for(app):
+    from ringconvert.dialogs.settings import FOLDER, SettingsDialog
+
+    dialog = SettingsDialog(app)
+    dialog.place.set_value(FOLDER)
+    dialog._show_folder()
+    assert not dialog.primary_button.get_sensitive()
+
+
+def test_password_dialog(app, pdf_locked):
+    from ringconvert.core import pdf
+    from ringconvert.dialogs.password import PasswordDialog
+
+    went_on = []
+    dialog = PasswordDialog(app, pdf_locked, lambda: went_on.append(True))
+    assert not dialog.primary_button.get_sensitive()
+    dialog.entry.set_text("wrong")
+    dialog.apply()
+    assert not went_on and "doesn't open" in dialog.footer_note.get_text()
+    dialog.entry.set_text("s3same")
+    dialog.apply()
+    assert went_on == [True] and not pdf.locked(pdf_locked)
+
+
+@pytest.mark.parametrize("right", [True, False])
+def test_jobs_on_a_locked_pdf_ask_first(app, pdf_locked, photo, monkeypatch, right):
+    from ringconvert.core import pdf
+    from ringconvert.dialogs import password
+
+    asked, ran = [], []
+
+    class Asks:
+        def __init__(self, _app, path, then):
+            asked.append(path)
+            self.then = then
+
+        def present(self):
+            if right:
+                assert pdf.unlock(asked[-1], "s3same")
+                self.then()
+
+    class Ring:
+        finished = False
+
+        def job_finished(self):
+            self.finished = True
+
+    ring = Ring()
+    monkeypatch.setattr(password, "PasswordDialog", Asks)
+    monkeypatch.setattr(app, "_run_job", lambda paths, target, window, work: ran.append((target, window)))
+    app.start_job([photo], "png", ring)
+    assert not asked and ran == [("png", ring)] and not ring.finished
+    app.start_job([photo, pdf_locked], "png", ring)
+    assert asked == [pdf_locked] and ring.finished
+    assert ran[1:] == ([("png", None)] if right else [])  # the ring is gone by then

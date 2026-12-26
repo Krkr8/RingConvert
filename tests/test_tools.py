@@ -229,3 +229,23 @@ def test_cli_list_and_errors(jpg, docx_file, capsys):
 def test_cli_pdf_redact(pdf1):
     assert cli.main([str(pdf1), "--tool", "redact", "--rect", "1:60,120,300,30", "-q"]) == 0
     assert (pdf1.parent / "Page 001 Redacted.pdf").exists()
+
+
+def test_cli_join_and_split(jpg, pdf3, capsys):
+    assert cli.main([str(jpg), str(pdf3), "--tool", "join", "-q"]) == 0
+    joined = jpg.with_name("Photo Joined.pdf")
+    assert capsys.readouterr().out.strip() == str(joined)
+    assert cli.main([str(joined), "--tool", "split", "-q"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 4
+    assert cli.main([str(jpg), "--tool", "join"]) == 1
+    assert cli.main([str(jpg), "--tool", "split"]) == 1
+
+
+def test_cli_asks_for_a_password(pdf_locked, monkeypatch, capsys):
+    assert cli.main([str(pdf_locked), "--to", "txt"]) == 1  # not a terminal
+    assert "password protected" in capsys.readouterr().err
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True, raising=False)
+    answers = iter(["wrong", "s3same"])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt: next(answers))
+    assert cli.main([str(pdf_locked), "--to", "txt", "-q"]) == 0
+    assert "Page 1 of the sample" in pdf_locked.with_suffix(".txt").read_text()

@@ -10,21 +10,24 @@
     ringconvert-cli FILE --tool add-bg [--background gradient:#f60,#90f] [--padding 120] ...
     ringconvert-cli FILE --tool annotate --shapes shapes.json
     ringconvert-cli FILE --tool redact --rect [PAGE:]X,Y,W,H [--rect ...]
+    ringconvert-cli FILE FILE... --tool join
+    ringconvert-cli FILE.pdf --tool split
     ringconvert-cli --check
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 from pathlib import Path
 
 from . import __version__
-from .core import backends, compress, imageops, metadata, pdf
+from .core import backends, compress, imageops, metadata, pdf, settings
 from .core.convert import convert
 from .core.detect import ALL_TOOLS, detect, label, targets, tools
-from .core.errors import RingConvertError
+from .core.errors import PasswordNeeded, RingConvertError
 from .core.naming import Result
 
 TOOL_ALIASES = {"add-bg": "add_bg", "addbg": "add_bg", "bg": "add_bg", "meta": "metadata"}
@@ -106,6 +109,12 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--check", action="store_true", help="show which backends are installed")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("-q", "--quiet", action="store_true", help="only print output paths")
+
+    g = p.add_argument_group("settings for this run", "instead of the ones from the Settings window")
+    g.add_argument("--quality", type=int, choices=range(1, 101), metavar="1-100", help="image quality")
+    g.add_argument("--dpi", type=int, choices=range(36, 1201), metavar="36-1200", help="PDF pages as images")
+    g.add_argument("--video-quality", choices=list(settings.VIDEO_QUALITY))
+    g.add_argument("--output-dir", type=Path, metavar="DIR", help="save results there")
 
     g = p.add_argument_group("metadata")
     g.add_argument("--strip", action="store_true", help="write a ' Clean' copy without metadata")
@@ -196,6 +205,10 @@ def run_tool(path: Path, tool: str, args, reporter: Reporter) -> Result:
             print(f"{key:<{width}}  {value}")
         return Result()
 
+    if tool == "split":
+        if info.kind != "pdf":
+            raise RingConvertError("split works on PDFs")
+        return pdf.split(path, reporter.progress)
     if info.kind == "pdf" and tool in ("redact", "annotate"):
         if tool == "redact":
             if not args.rect:
@@ -239,6 +252,21 @@ def _load_shapes(path: Path | None) -> list[dict]:
     return shapes
 
 
+def with_password(paths: list[Path], work):
+    """`work()`, asking in the terminal for the password of a locked PDF."""
+    for path in paths:
+        if not (path.is_file() and detect(path).kind == "pdf" and pdf.locked(path)):
+            continue
+        if not sys.stdin.isatty():
+            raise PasswordNeeded(f"{path.name} is password protected; run this in a terminal to enter it")
+        for _attempt in range(3):
+            if pdf.unlock(path, getpass.getpass(f"Password for {path.name}: ")):
+                break
+        else:
+            raise PasswordNeeded(f"{path.name}: wrong password")
+    return work()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -255,8 +283,26 @@ def main(argv: list[str] | None = None) -> int:
         if tool not in ALL_TOOLS:
             parser.error(f"unknown tool {args.tool!r}")
 
+    if args.output_dir and not args.output_dir.is_dir():
+        parser.error(f"no such folder: {args.output_dir}")
+    settings.override(image_quality=args.quality, pdf_dpi=args.dpi, video_quality=args.video_quality,
+                      output_folder=str(args.output_dir.resolve()) if args.output_dir else None)
+
     reporter = Reporter(args.quiet)
     failed = 0
+    if tool == "join":
+        try:
+            for path in args.files:
+                if not path.is_file() or detect(path).kind not in ("image", "pdf"):
+                    raise RingConvertError(f"{path.name}: join works on images and PDFs")
+            reporter.done(with_password(args.files, lambda: pdf.join(args.files, reporter.progress)))
+        except RingConvertError as exc:
+            print(f"ringconvert: {exc}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print(file=sys.stderr)
+            return 130
+        return 0
     for path in args.files:
         try:
             if not path.is_file():
@@ -265,9 +311,9 @@ def main(argv: list[str] | None = None) -> int:
                 show_list(path)
                 continue
             if tool:
-                result = run_tool(path, tool, args, reporter)
+                result = with_password([path], lambda: run_tool(path, tool, args, reporter))
             else:
-                result = convert(path, args.to, reporter.progress)
+                result = with_password([path], lambda: convert(path, args.to, reporter.progress))
             reporter.done(result)
         except Exception as exc:
             reporter.done(Result())
