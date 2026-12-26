@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import backends, procs, settings
+from .detect import detect
 from .errors import BackendMissing, RingConvertError
 from .naming import Result, discard, output_path
 
@@ -54,9 +56,82 @@ def _avif_via_cli(src: Path, dst: Path, decode: bool) -> None:
         raise RingConvertError(f"AVIF conversion failed: {proc.stderr.strip()[-300:]}")
 
 
+# SVG drawings have no pixels of their own: small ones are drawn at least this big,
+# huge ones at most that big (8192 x 8192 already takes 256 MB).
+SVG_MIN_SIDE = 1024
+SVG_MAX_SIDE = 8192
+RAW_NOTE = "The camera's own JPEG inside the RAW file was used"
+
+
+def _loaded(path: Path):
+    from PIL import Image
+
+    img = Image.open(path)
+    img.load()
+    return img
+
+
+def _svg_size(svg: Path) -> float:
+    """The longer side in pixels of a file rsvg-convert wrote."""
+    with open(svg, encoding="utf-8", errors="replace") as fh:
+        head = fh.read(2000)
+    sides = re.findall(r'\b(?:width|height)="([\d.]+)', head)[:2]
+    return max(map(float, sides), default=0)
+
+
+def _open_svg(path: Path):
+    exe = backends.require_program("rsvg-convert")
+    with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
+
+        def draw(fmt: str, *options: str) -> Path:
+            out = Path(tmp) / f"drawing.{fmt}"
+            proc = procs.run([exe, *options, "-f", fmt, "-o", str(out), str(path.absolute())])
+            if proc.returncode != 0:
+                raise RingConvertError(f"Can't open {path.name}: {proc.stderr.strip()[-300:]}")
+            return out
+
+        # Ask for the size first: drawing a poster in full could take all the memory.
+        size = _svg_size(draw("svg"))
+        side = str(min(max(size, SVG_MIN_SIDE), SVG_MAX_SIDE))
+        fit = () if side == str(size) else ("-w", side, "-h", side, "--keep-aspect-ratio")
+        return _loaded(draw("png", *fit))
+
+
+def _open_jxl(path: Path):
+    exe = backends.require_program("djxl")
+    with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
+        png = Path(tmp) / "decoded.png"
+        proc = procs.run([exe, str(path.absolute()), str(png)])
+        if proc.returncode != 0:
+            raise RingConvertError(f"Can't open {path.name}: {proc.stderr.strip()[-300:]}")
+        return _loaded(png)
+
+
+def _open_raw(path: Path):
+    """The biggest JPEG the camera stored in a RAW file, with the RAW's orientation."""
+    exe = backends.require_program("exiftool")
+    with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
+        procs.run([exe, "-q", "-b", "-JpgFromRaw", "-PreviewImage", "-OtherImage",
+                   "-W", f"{tmp}/%t.%s", "--", str(path)])
+        found = sorted(Path(tmp).iterdir(), key=lambda p: p.stat().st_size)
+        if not found:
+            raise RingConvertError(f"{path.name} has no JPEG inside that RingConvert could use")
+        img = _loaded(found[-1])
+    turned = procs.run([exe, "-n", "-s3", "-Orientation", "--", str(path)]).stdout.strip()
+    if turned.isdigit():
+        img.getexif()[0x0112] = int(turned)
+    return img
+
+
+_OPENERS = {"svg": _open_svg, "jxl": _open_jxl, "raw": _open_raw}
+
+
 def open_image(path: Path):
     """Open any supported image with Pillow (frames and EXIF left intact)."""
     Image = backends.require_module("PIL.Image")
+    opener = _OPENERS.get(detect(path).format)
+    if opener:
+        return opener(path)
     suffix = path.suffix.lower()
     if suffix == ".avif" and not backends.pillow_supports_avif():
         with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
@@ -202,6 +277,8 @@ def convert(src: Path, fmt: str) -> Result:
     moving = animation(img)
     if moving and fmt not in ANIMATED:
         result.notes.append(ONE_FRAME_NOTE)
+    if detect(src).format == "raw":
+        result.notes.append(RAW_NOTE)
     stills = pages(img)
     try:
         for i, page in enumerate(stills):
@@ -218,6 +295,8 @@ def convert(src: Path, fmt: str) -> Result:
 
 def pdf_bytes(src: Path) -> bytes:
     """`src` as a PDF, losslessly with img2pdf where the format allows."""
+    if detect(src).format == "svg":
+        return _svg_pdf(src)
     img2pdf = backends.require_module("img2pdf")
     img = open_image(src)
     source = src
@@ -234,6 +313,17 @@ def pdf_bytes(src: Path) -> bytes:
             source = Path(tmp) / "page.png"
             _flatten(_upright(img)).save(source, "PNG")
         return img2pdf.convert(str(source), rotation=img2pdf.Rotation.ifvalid)
+
+
+def _svg_pdf(src: Path) -> bytes:
+    """Drawings stay drawings: sharp at any size."""
+    exe = backends.require_program("rsvg-convert")
+    with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
+        page = Path(tmp) / "page.pdf"
+        proc = procs.run([exe, "-f", "pdf", "-o", str(page), str(src.absolute())])
+        if proc.returncode != 0:
+            raise RingConvertError(f"Can't open {src.name}: {proc.stderr.strip()[-300:]}")
+        return page.read_bytes()
 
 
 def to_pdf(src: Path) -> Result:

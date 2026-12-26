@@ -27,6 +27,9 @@ HINTS = {
     "gs": "dnf install ghostscript",
     "avifenc": "dnf install libavif-tools",
     "avifdec": "dnf install libavif-tools",
+    "rsvg-convert": "dnf install librsvg2-tools",
+    "djxl": "dnf install libjxl-utils",
+    "tesseract": "dnf install tesseract tesseract-langpack-eng tesseract-osd",
     "pymupdf": "dnf install python3-PyMuPDF",
     "pdf2docx": "pip install --user pdf2docx",
     "docx": "pip install --user python-docx",
@@ -43,7 +46,8 @@ _PROGRAM_NAMES = {
 }
 
 
-@functools.cache
+# Not cached: the service runs for days, and a program installed because a hint
+# said so has to work right away.
 def which(name: str) -> str | None:
     for candidate in _PROGRAM_NAMES.get(name, (name,)):
         path = shutil.which(candidate)
@@ -136,7 +140,8 @@ def pillow_supports_avif() -> bool:
 def status() -> dict[str, bool]:
     """Backend name -> installed, for `ringconvert-cli --check`."""
     result = {}
-    for prog in ("ffmpeg", "ffprobe", "libreoffice", "pandoc", "exiftool", "gs", "avifenc"):
+    for prog in ("ffmpeg", "ffprobe", "libreoffice", "pandoc", "exiftool", "gs", "avifenc", "rsvg-convert", "djxl",
+                 "tesseract"):
         result[prog] = which(prog) is not None
     for mod in ("PIL", "pymupdf", "pdf2docx", "docx", "pillow_heif", "img2pdf"):
         result[mod] = has_module(mod)

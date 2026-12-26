@@ -105,6 +105,15 @@ Use a folder with a test picture in it, e.g. copy one into `~/Pictures/rc-test/`
 6. Right-click a folder.
    Expected: no RingConvert entry.
 
+### More file types and scans
+
+1. Right-click an SVG drawing, then **Convert with RingConvert → PNG**.
+   Expected: a `.png` at least 1024 pixels wide or high.
+2. Right-click a scanned PDF (you can't select its text in the document viewer), then **Convert with
+   RingConvert → TXT**.
+   Expected: after a second or two per page, a `.txt` with the words of the scan. The notification
+   says that the text was read from pictures.
+
 ## 5. Open With
 
 1. Right-click the picture, then **Open With…**.

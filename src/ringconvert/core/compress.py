@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import backends, media, pdf, procs
-from .detect import FileInfo
+from .detect import AUDIO_FORMATS, VIDEO_FORMATS, FileInfo
 from .errors import RingConvertError, Unsupported
 from .image import animation, open_image, pages, save_image
 from .naming import Result, discard, output_path
@@ -56,6 +56,11 @@ def _ghostscript(gs: str, src: Path, dst: Path) -> None:
 def compress(info: FileInfo, progress: Progress = None) -> Result:
     src = info.path
     ext = src.suffix.lstrip(".") or info.format or "bin"
+    # Old formats we only read get a modern one.
+    if info.kind == "video" and info.format not in VIDEO_FORMATS:
+        ext = "mp4"
+    elif info.kind == "audio" and info.format not in AUDIO_FORMATS:
+        ext = "m4a"
     result = Result()
     if info.kind not in ("image", "pdf", "video", "audio"):
         raise Unsupported(f"Can't compress {info.format or 'this'} files")

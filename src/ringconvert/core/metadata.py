@@ -20,6 +20,8 @@ Tag = tuple[str, str, str]  # (group, name, value)
 
 # exiftool groups that describe the file itself rather than embedded metadata.
 _FILE_GROUPS = {"System", "File", "ExifTool", "Composite"}
+# Pictures nothing here can write a clean copy of.
+_READ_ONLY = {"svg", "ico", "jxl", "raw"}
 
 
 def read(info: FileInfo) -> list[Tag]:
@@ -81,11 +83,15 @@ def embedded_only(tags: list[Tag]) -> list[Tag]:
 
 def can_strip(info: FileInfo) -> bool:
     """Whether `strip` handles this kind of file (reading works for more)."""
+    if info.format in _READ_ONLY:
+        return False
     return info.kind in ("pdf", "video", "audio", "image") or info.format == "docx"
 
 
 def strip(info: FileInfo) -> Result:
     src = info.path
+    if not can_strip(info):
+        raise Unsupported(f"Can't strip metadata from {(info.format or 'these').upper()} files")
     ext = src.suffix.lstrip(".") or info.format or "bin"
     result = Result()
     dst = output_path(src, ext, " Clean", result)
@@ -96,6 +102,9 @@ def strip(info: FileInfo) -> Result:
             media.strip_metadata(src, dst)
         elif info.format == "bmp":  # exiftool can't write it; re-encoding is lossless
             _pillow_strip(info, dst)
+        elif info.format == "psd":  # Pillow can't write it
+            backends.require_program("exiftool")
+            _exiftool_strip(src, dst)
         elif info.kind == "image" and backends.which("exiftool"):
             _exiftool_strip(src, dst)
         elif info.kind == "image":
