@@ -14,8 +14,8 @@
 # ./uninstall.sh removes all of it again.
 #
 #   ./install.sh              everything
-#   ./install.sh --user-only  skip dnf and pip; just (re)install the desktop
-#                             integration (no sudo needed)
+#   ./install.sh --user-only  skip dnf and pip; just (re)install the commands
+#                             and the desktop integration (no sudo needed)
 # RINGCONVERT_TESTING=1 is test mode (see uninstall.sh and scripts/test-guard.sh).
 set -euo pipefail
 
@@ -77,10 +77,18 @@ else
 EOF
 fi
 
-# Not packaged in Fedora: pdf2docx, python-docx, pillow-heif. Installing the
-# project itself (editable) pulls them in and adds ~/.local/bin/ringconvert-cli.
+# Not packaged in Fedora: pdf2docx, python-docx, pillow-heif. Only these come
+# from pip; RingConvert itself runs from this folder (scripts/launcher.py).
 say "Installing Python packages for your user (pip --user)"
-python3 -m pip install --user --upgrade -e .
+mapfile -t LIBRARIES < <(python3 -c '
+import tomllib
+with open("pyproject.toml", "rb") as f:
+    print(*tomllib.load(f)["project"]["dependencies"], sep="\n")')
+python3 -m pip install --user --upgrade "${LIBRARIES[@]}"
+# Up to 1.0.0 RingConvert was a pip package too.
+if python3 -m pip show ringconvert >/dev/null 2>&1; then
+    python3 -m pip uninstall -y ringconvert
+fi
 
 if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
     echo "    Note: ~/.local/bin is not on your PATH yet; open a new terminal or log in again."
@@ -94,9 +102,14 @@ APP_ID=io.github.krkr8.RingConvert
 SCHEMAS=$(gsettings list-schemas 2>/dev/null) || true
 has_schema() { grep -qx "$1" <<<"$SCHEMAS"; }
 
-if (( USER_ONLY )) && [[ ! -x $BIN ]]; then
-    echo "    Note: $BIN isn't installed yet; run ./install.sh without --user-only." >&2
-fi
+say "Installing the ringconvert commands (~/.local/bin)"
+# Written under a new name first: replacing a running script in place breaks it.
+for command in ringconvert:ringconvert.app ringconvert-cli:ringconvert.cli; do
+    target="$HOME/.local/bin/${command%%:*}"
+    install -Dm755 scripts/launcher.py "$target.new"
+    sed -i -e "s|@RINGCONVERT_SRC@|$PWD/src|" -e "s|@RINGCONVERT_MODULE@|${command#*:}|" "$target.new"
+    mv -f -- "$target.new" "$target"
+done
 
 say "Installing the desktop file, icon and D-Bus activation (~/.local/share)"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"

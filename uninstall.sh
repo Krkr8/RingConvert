@@ -7,15 +7,14 @@
 # Removes: the background service (stopped), autostart entry, D-Bus activation,
 # desktop file ("Open With") and icon, the keyboard shortcut, the Files
 # right-click menu, the GNOME Shell extension (unloaded right away), the
-# ringconvert / ringconvert-cli commands (pip --user package), and the folders
-# install.sh created once they are empty.
+# ringconvert / ringconvert-cli commands, and the folders install.sh created once
+# they are empty.
 # Keeps: Fedora packages (other apps use them), the Python libraries pip pulled
 # in (pdf2docx, python-docx, pillow-heif; the end message says how to remove
 # them), and every file you converted.
 #
 #   ./uninstall.sh              everything
-#   ./uninstall.sh --user-only  keep the pip package; remove only the desktop
-#                               integration (mirrors install.sh --user-only)
+#   ./uninstall.sh --user-only  don't call pip at all (mirrors install.sh --user-only)
 # RINGCONVERT_TESTING=1 (or RINGCONVERT_NO_START=1) is test mode: the running
 # session is left alone (no service stop, no live extension removal, no D-Bus
 # reload), and the script refuses to run at all without a private HOME, XDG
@@ -142,13 +141,16 @@ if [[ -z ${RINGCONVERT_NO_START:-} ]]; then
         ReloadConfig >/dev/null 2>&1 || true
 fi
 
-if (( ! USER_ONLY )); then
-    say "The ringconvert commands (pip --user)"
-    if python3 -m pip show ringconvert >/dev/null 2>&1; then
-        python3 -m pip uninstall -y ringconvert
-    else
-        echo "    Not installed."
+say "The ringconvert commands"
+for name in ringconvert ringconvert-cli; do
+    # Ours, or the one pip made up to 1.0.0; never another program's.
+    if grep -qsE "RINGCONVERT|RingConvert launcher|^from ringconvert\." "$HOME/.local/bin/$name"; then
+        removed "$HOME/.local/bin/$name"
     fi
+done
+prune "$HOME/.local/bin" "$HOME"
+if (( ! USER_ONLY )) && python3 -m pip show ringconvert >/dev/null 2>&1; then
+    python3 -m pip uninstall -y ringconvert  # installed that way up to 1.0.0
 fi
 
 say "Done."
