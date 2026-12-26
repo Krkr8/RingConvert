@@ -80,15 +80,18 @@ Then:
 Keep the folder where it is: the installed commands run the code from it. If you move it, run
 `./install.sh` again from the new place.
 
-`./install.sh --user-only` reinstalls only the desktop parts, without dnf, pip or sudo. To use a
+After upgrading to a new Fedora release, run `./install.sh` again. RingConvert keeps working without
+it, but PDF to DOCX, HEIC and images to DOCX need their Python libraries for the new Python version.
+
+`./install.sh --user-only` reinstalls only the commands and the desktop parts, without dnf, pip or sudo. To use a
 different shortcut: `RINGCONVERT_SHORTCUT="<Super><Alt>r" ./install.sh --user-only`.
 
 ### The extension on extensions.gnome.org
 
-The Shell extension is also listed on [extensions.gnome.org](https://extensions.gnome.org) and in
-the **Extension Manager** app as *RingConvert*. On its own it does nothing: it needs the app from
-this repository. `install.sh` already installs the same extension, so you don't need both; if you
-do install it from there, it simply replaces the copy `install.sh` put in place.
+The Shell extension has been sent to [extensions.gnome.org](https://extensions.gnome.org) and is
+waiting for review, so you won't find it there or in Extension Manager yet. You don't need to:
+`install.sh` installs the same extension. On its own it does nothing; it needs the app from this
+repository.
 
 ### Updating
 
@@ -143,13 +146,13 @@ and click it.
 
 | Tool | For | Does | Output |
 |---|---|---|---|
-| Compress | images, PDFs, audio (not WAV), video | Images re-encoded (JPG/WEBP quality ~75, PNG reduced to 256 colours, metadata dropped), PDFs through ghostscript, video at CRF 28, audio at about 128 kbit/s (FLAC stays lossless) | `Name Compressed.ext` |
+| Compress | images, PDFs, audio (not WAV), video | Images re-encoded (JPG/WEBP quality ~75, PNG reduced to 256 colours, metadata dropped), PDFs through ghostscript, video at CRF 28, audio at about 128 kbit/s (FLAC stays lossless). No copy is made when it wouldn't be smaller | `Name Compressed.ext` |
 | Metadata | images, PDFs, audio, video, office files | Lists every tag (exiftool); **Strip all metadata** writes a clean copy (images, PDFs, audio, video and DOCX; photos keep their orientation and colour profile) | `Name Clean.ext` |
 | Edit | images | Rotate, flip, resize (with lock), brightness, contrast, saturation, live preview | `Name Edited.ext` |
 | Annotate | images, PDFs | Arrow, rectangle, highlighter, pen, text, colours, undo; real annotations in PDFs | `Name Annotated.ext` |
 | Add BG | images | Puts a screenshot on a gradient, colour or picture, with padding, corners, shadow and ratio | `Name With Background.png` |
 | Crop | images | Free or fixed ratios (1:1, 16:9, 9:16, 4:3, 3:4), exact W × H | `Name Cropped.ext` |
-| Redact | images, PDFs | Black boxes. In PDFs the text underneath is really removed, not just covered. The copy has no metadata | `Name Redacted.ext` |
+| Redact | images, PDFs | Black boxes. In PDFs the text, form fields and comments underneath are really removed, not just covered. The copy has no metadata, bookmarks or attached files | `Name Redacted.ext` |
 
 ### Command line
 
@@ -195,6 +198,8 @@ ringconvert --quit     # stop the background service
   200 files.
 - Fedora's Pillow can't write AVIF, so `avifenc` does it. If only the ffmpeg fallback is available,
   AVIF loses transparency.
+- Crop, Edit, Annotate and Redact work on every frame of an animated GIF, WEBP or PNG, but only on the
+  first page of a multi-page TIFF. The notification says so.
 - PDF to DOCX keeps the text and layout as well as pdf2docx can; scanned PDFs have no text to
   extract.
 - The ring and the tool windows are black smoked glass in light and dark mode.
@@ -211,11 +216,13 @@ This stops the service and removes the shortcut, the autostart entry, D-Bus acti
 "Open With", the Files menu, the Shell extension (switched off and unloaded at once), the commands
 and any folders the installer created that are now empty. Your converted files, the Fedora packages
 and the Python libraries pip installed stay; the script prints how to remove those libraries.
-Afterwards, run `nautilus -q` so Files drops the menu. `./uninstall.sh --user-only` keeps the
-commands installed.
+Afterwards, run `nautilus -q` so Files drops the menu. `./uninstall.sh --user-only` does the same
+without calling pip.
 
 ## Troubleshooting
 
+- **"RingConvert can't start":** the notification says why. Usually the project folder has moved: run
+  `./install.sh` again from its new place.
 - **Shift does nothing while dragging:** check that the extension is loaded:
   `gnome-extensions info ringconvert@krkr8.github.io` should say it's enabled and active. If
   you installed it during this session, log out and back in. Its log lines are in

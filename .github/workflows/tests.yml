@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The test suite on every supported Fedora. The Shell extension's own tests need
+# a whole GNOME Shell, so they stay a manual step (see CONTRIBUTING.md).
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Fedora ${{ matrix.fedora }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["44", "45"]
+    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    steps:
+      - name: Install packages
+        run: >
+          dnf install -y --setopt=install_weak_deps=False
+          git-core which findutils desktop-file-utils dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth
+          python3-pip python3-gobject python3-cairo gtk4 libadwaita gnome-shell nautilus-python
+          python3-pillow python3-PyMuPDF python3-img2pdf python3-pytest
+          ghostscript perl-Image-ExifTool pandoc-cli libavif-tools ffmpeg-free
+          libreoffice-writer libreoffice-calc libreoffice-impress
+          dejavu-sans-fonts google-noto-sans-cjk-vf-fonts google-noto-sans-arabic-vf-fonts
+      - uses: actions/checkout@v5
+      # install.sh refuses root and one test needs real file permissions.
+      - name: Set up a normal user
+        run: |
+          useradd --create-home tester
+          chown -R tester: .
+      - name: Install the Python libraries Fedora doesn't have
+        run: runuser -u tester -- python3 -m pip install --user "pdf2docx>=0.5.8" "python-docx>=1.1" "pillow-heif>=0.18"
+      - name: Run the tests
+        run: >
+          runuser -u tester -- env HOME=/home/tester GDK_BACKEND=x11 GSK_RENDERER=cairo
+          dbus-run-session -- xvfb-run -a python3 -m pytest -q -rs

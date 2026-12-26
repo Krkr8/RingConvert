@@ -17,7 +17,7 @@ Open an [issue](https://github.com/Krkr8/RingConvert/issues/new/choose) and incl
 ```sh
 git clone https://github.com/Krkr8/RingConvert.git
 cd RingConvert
-./install.sh                  # Fedora packages + pip --user; or --user-only for desktop files only
+./install.sh                  # Fedora packages + pip --user; or --user-only for the commands and desktop files
 ```
 
 You can also run everything straight from the checkout without installing:
@@ -50,6 +50,9 @@ python3 -m pytest -q                       # missing back ends are skipped; -rs 
 RINGCONVERT_SHELL_TESTS=1 python3 -m pytest -q tests/test_shell_extension.py
 ```
 
+- GitHub runs the first command on Fedora 44 and 45 for every pull request
+  (`.github/workflows/tests.yml`). The Shell extension tests aren't part of that, so run them yourself.
+- The Shell extension tests are sensitive to timing: run them on their own, not next to other tests.
 - Tests make their own sample files in temporary folders.
 - The Shell extension tests start a private, headless GNOME Shell with its own D-Bus, settings
   and runtime folder, and drive it with simulated pointer and keys. Nothing touches your session.

@@ -38,6 +38,8 @@ Expected: everything passes. Some tests may be skipped when an optional backend 
 3. Run `gnome-extensions info ringconvert@krkr8.github.io`.
    Expected: it says the extension is enabled and its state is ACTIVE.
 4. Run `nautilus -q`, then open Files again. This loads the right-click menu.
+   Then run `pgrep -af "ringconvert --service"`.
+   Expected: one line. RingConvert started by itself at login.
 5. Run `gnome-extensions list | grep ringconvert`.
    Expected: only `ringconvert@krkr8.github.io`. (An older 0.1.0 install,
    `ringconvert@ringconvert.github.io`, is removed by `install.sh`.)
