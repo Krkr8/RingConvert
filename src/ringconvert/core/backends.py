@@ -29,7 +29,7 @@ HINTS = {
     "avifdec": "dnf install libavif-tools",
     "rsvg-convert": "dnf install librsvg2-tools",
     "djxl": "dnf install libjxl-utils",
-    "tesseract": "dnf install tesseract tesseract-langpack-eng",
+    "tesseract": "dnf install tesseract tesseract-langpack-eng tesseract-osd",
     "pymupdf": "dnf install python3-PyMuPDF",
     "pdf2docx": "pip install --user pdf2docx",
     "docx": "pip install --user python-docx",

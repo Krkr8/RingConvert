@@ -272,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.check:
         return show_check()
+    # Absolute: a name such as "-scan.pdf" must not look like an option to other programs.
+    args.files = [path.absolute() for path in args.files]
     if not args.files:
         parser.error("no input files")
     if not (args.to or args.tool or args.list):

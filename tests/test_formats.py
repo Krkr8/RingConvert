@@ -102,6 +102,24 @@ def test_svg_is_drawn_big_enough(svg):
     assert img.convert("RGBA").getpixel((1000, 500))[3] == 0
 
 
+@needs("rsvg-convert")
+def test_a_huge_svg_is_drawn_smaller(tmp_path):
+    path = tmp_path / "Poster.svg"
+    path.write_text(SVG.replace('width="64" height="32"', 'width="64000" height="800" viewBox="0 0 64000 800"'),
+                    encoding="utf-8")
+    assert opened(only(convert(path, "png"))).size == (8192, 103)
+
+
+@needs("rsvg-convert")
+def test_a_name_that_looks_like_an_option(svg, monkeypatch, capsys):
+    from ringconvert import cli
+
+    svg.rename(svg.with_name("-drawing.svg"))
+    monkeypatch.chdir(svg.parent)
+    assert cli.main(["--to", "png", "--", "-drawing.svg"]) == 0
+    assert opened(svg.with_name("-drawing.png")).size == (1024, 512)
+
+
 @needs("rsvg-convert", "pymupdf")
 def test_svg_to_pdf_stays_a_drawing(svg):
     import pymupdf
@@ -298,6 +316,25 @@ def test_scan_to_text(scan):
     assert "quick brown fox" in text and "lazy dog" in text and "Typed page" in text
     assert text.index("lazy dog") < text.index("Typed page")
     assert ocr.NOTE in result.notes
+
+
+@needs("tesseract", "pymupdf")
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_a_scan_that_is_not_upright(tmp_path, turn):
+    import pymupdf
+
+    if ocr.OSD not in ocr._installed():
+        pytest.skip("needs tesseract-osd")
+    with pymupdf.open() as words, pymupdf.open() as doc:
+        page = words.new_page()
+        for i in range(12):
+            page.insert_text((72, 90 + 40 * i), "The quick brown fox jumps over it", fontsize=20)
+        side = doc.new_page()
+        side.insert_image(side.rect, pixmap=page.get_pixmap(dpi=150))
+        side.set_rotation(turn)
+        doc.save(tmp_path / "Turned.pdf")
+    text = only(convert(tmp_path / "Turned.pdf", "txt")).read_text(encoding="utf-8")
+    assert "quick brown fox" in text
 
 
 @needs("tesseract", "docx", "pymupdf")

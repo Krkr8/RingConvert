@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,8 +56,10 @@ def _avif_via_cli(src: Path, dst: Path, decode: bool) -> None:
         raise RingConvertError(f"AVIF conversion failed: {proc.stderr.strip()[-300:]}")
 
 
-# SVG drawings have no pixels of their own: small ones are drawn at least this big.
+# SVG drawings have no pixels of their own: small ones are drawn at least this big,
+# huge ones at most that big (8192 x 8192 already takes 256 MB).
 SVG_MIN_SIDE = 1024
+SVG_MAX_SIDE = 8192
 RAW_NOTE = "The camera's own JPEG inside the RAW file was used"
 
 
@@ -68,28 +71,37 @@ def _loaded(path: Path):
     return img
 
 
+def _svg_size(svg: Path) -> float:
+    """The longer side in pixels of a file rsvg-convert wrote."""
+    with open(svg, encoding="utf-8", errors="replace") as fh:
+        head = fh.read(2000)
+    sides = re.findall(r'\b(?:width|height)="([\d.]+)', head)[:2]
+    return max(map(float, sides), default=0)
+
+
 def _open_svg(path: Path):
     exe = backends.require_program("rsvg-convert")
     with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
-        png = Path(tmp) / "drawing.png"
 
-        def draw(*options: str):
-            proc = procs.run([exe, *options, "-f", "png", "-o", str(png), str(path)])
+        def draw(fmt: str, *options: str) -> Path:
+            out = Path(tmp) / f"drawing.{fmt}"
+            proc = procs.run([exe, *options, "-f", fmt, "-o", str(out), str(path.absolute())])
             if proc.returncode != 0:
                 raise RingConvertError(f"Can't open {path.name}: {proc.stderr.strip()[-300:]}")
-            return _loaded(png)
+            return out
 
-        img = draw()
-        if max(img.size) < SVG_MIN_SIDE:
-            img = draw("--zoom", f"{SVG_MIN_SIDE / max(img.size):.4f}")
-        return img
+        # Ask for the size first: drawing a poster in full could take all the memory.
+        size = _svg_size(draw("svg"))
+        side = str(min(max(size, SVG_MIN_SIDE), SVG_MAX_SIDE))
+        fit = () if side == str(size) else ("-w", side, "-h", side, "--keep-aspect-ratio")
+        return _loaded(draw("png", *fit))
 
 
 def _open_jxl(path: Path):
     exe = backends.require_program("djxl")
     with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
         png = Path(tmp) / "decoded.png"
-        proc = procs.run([exe, str(path), str(png)])
+        proc = procs.run([exe, str(path.absolute()), str(png)])
         if proc.returncode != 0:
             raise RingConvertError(f"Can't open {path.name}: {proc.stderr.strip()[-300:]}")
         return _loaded(png)
@@ -308,7 +320,7 @@ def _svg_pdf(src: Path) -> bytes:
     exe = backends.require_program("rsvg-convert")
     with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
         page = Path(tmp) / "page.pdf"
-        proc = procs.run([exe, "-f", "pdf", "-o", str(page), str(src)])
+        proc = procs.run([exe, "-f", "pdf", "-o", str(page), str(src.absolute())])
         if proc.returncode != 0:
             raise RingConvertError(f"Can't open {src.name}: {proc.stderr.strip()[-300:]}")
         return page.read_bytes()

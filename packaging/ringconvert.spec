@@ -39,6 +39,7 @@ Recommends:     librsvg2-tools
 Recommends:     libjxl-utils
 Recommends:     tesseract
 Recommends:     tesseract-langpack-eng
+Recommends:     tesseract-osd
 
 %global app_id io.github.krkr8.RingConvert
 %global uuid ringconvert@krkr8.github.io

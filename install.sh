@@ -41,7 +41,7 @@ PACKAGES=(
     python3-pip python3-gobject gtk4 libadwaita
     python3-pillow python3-PyMuPDF python3-img2pdf python3-pytest
     ghostscript perl-Image-ExifTool pandoc-cli libavif-tools
-    librsvg2-tools libjxl-utils tesseract tesseract-langpack-eng
+    librsvg2-tools libjxl-utils tesseract tesseract-langpack-eng tesseract-osd
     libreoffice-writer libreoffice-calc libreoffice-impress
     nautilus-python
 )
