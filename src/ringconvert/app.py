@@ -8,6 +8,7 @@
     ringconvert --show     toggle the ring (what the keyboard shortcut runs)
     ringconvert --service  stay resident in the background without a window (autostart)
     ringconvert --settings open the Settings window
+    ringconvert --setup    add the shortcut and switch the Shell extension on (package installs)
     ringconvert --quit     stop the running instance
 
 Single instance: later launches hand their options and files to the running
@@ -288,7 +289,12 @@ class RingConvertApp(Adw.Application):
 
 
 def main(argv: list[str] | None = None) -> int:
-    return RingConvertApp().run(sys.argv if argv is None else argv)
+    argv = sys.argv if argv is None else argv
+    if argv[1:] == ["--setup"]:
+        from . import firstrun
+
+        return firstrun.main()
+    return RingConvertApp().run(argv)
 
 
 if __name__ == "__main__":

@@ -20,9 +20,24 @@ _MIME_FORMATS = {
     "image/bmp": ("image", "bmp"),
     "image/x-bmp": ("image", "bmp"),
     "image/tiff": ("image", "tiff"),
+    "image/svg+xml": ("image", "svg"),
+    "image/vnd.microsoft.icon": ("image", "ico"),
+    "image/x-icon": ("image", "ico"),
+    "image/vnd.adobe.photoshop": ("image", "psd"),
+    "image/jxl": ("image", "jxl"),
+    "image/x-adobe-dng": ("image", "raw"),
+    "image/x-canon-cr2": ("image", "raw"),
+    "image/x-canon-cr3": ("image", "raw"),
+    "image/x-fuji-raf": ("image", "raw"),
+    "image/x-nikon-nef": ("image", "raw"),
+    "image/x-olympus-orf": ("image", "raw"),
+    "image/x-panasonic-rw2": ("image", "raw"),
+    "image/x-pentax-pef": ("image", "raw"),
+    "image/x-sony-arw": ("image", "raw"),
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ("document", "docx"),
     "application/vnd.oasis.opendocument.text": ("document", "odt"),
     "application/msword": ("document", "doc"),
+    "application/epub+zip": ("document", "epub"),
     "application/rtf": ("document", "rtf"),
     "text/rtf": ("document", "rtf"),
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ("spreadsheet", "xlsx"),
@@ -40,6 +55,15 @@ _MIME_FORMATS = {
     "video/x-matroska": ("video", "mkv"),
     "video/webm": ("video", "webm"),
     "video/quicktime": ("video", "mov"),
+    "video/vnd.avi": ("video", "avi"),
+    "video/x-msvideo": ("video", "avi"),
+    "video/x-ms-wmv": ("video", "wmv"),
+    "video/x-flv": ("video", "flv"),
+    "video/mpeg": ("video", "mpg"),
+    "video/3gpp": ("video", "3gp"),
+    "video/3gpp2": ("video", "3gp"),
+    # Not "ts": that extension usually means TypeScript.
+    "video/mp2t": ("video", "mts"),
     "audio/mpeg": ("audio", "mp3"),
     "audio/mp4": ("audio", "m4a"),
     "audio/x-m4a": ("audio", "m4a"),
@@ -51,12 +75,17 @@ _MIME_FORMATS = {
     "audio/x-opus+ogg": ("audio", "ogg"),
     "audio/flac": ("audio", "flac"),
     "audio/x-flac": ("audio", "flac"),
+    "audio/aac": ("audio", "aac"),
+    "audio/x-ms-wma": ("audio", "wma"),
+    "audio/x-aiff": ("audio", "aiff"),
 }
 
 # Extension -> canonical format, used when MIME detection is inconclusive.
 _EXT_FORMATS = {
     "jpeg": "jpg", "jpe": "jpg", "tif": "tiff", "heif": "heic", "htm": "html",
     "markdown": "md", "text": "txt", "oga": "ogg", "opus": "ogg",
+    "aif": "aiff", "mpeg": "mpg", "m2ts": "mts", "3g2": "3gp",
+    **{ext: "raw" for ext in ("dng", "cr2", "cr3", "raf", "nef", "orf", "rw2", "pef", "arw")},
 }
 
 FORMAT_KIND = {fmt: kind for kind, fmt in _MIME_FORMATS.values()}
@@ -144,6 +173,8 @@ def detect(path: str | Path, mime: str | None = None) -> FileInfo:
     kind, fmt = _MIME_FORMATS.get(mime, (None, None))
     ext = path.suffix.lower().lstrip(".")
     ext = _EXT_FORMATS.get(ext, ext)
+    if ext == "raw" and mime == "image/tiff":
+        kind, fmt = "image", "raw"  # most camera RAW files look like a TIFF inside
     # Plain-text sniffing can't tell Markdown from text, and zipped office
     # files sometimes sniff as application/zip: trust a known extension then.
     if ext in FORMAT_KIND and (kind is None or kind == "text" or mime == "application/zip"):
@@ -160,8 +191,9 @@ def targets(info: FileInfo) -> list[str]:
 def tools(info: FileInfo) -> list[str]:
     """Tools-ring entries applicable to this file, clockwise from the top."""
     ring = list(_TOOLS.get(info.kind, []))
-    # Uncompressed WAV can't be meaningfully "compressed" without changing format.
-    if info.kind == "audio" and info.format == "wav":
+    # Uncompressed audio can't be meaningfully "compressed" without changing
+    # format, nor can the picture formats we only read.
+    if info.format in ("wav", "aiff") or info.kind == "image" and info.format not in IMAGE_FORMATS:
         ring.remove("compress")
     return ring
 

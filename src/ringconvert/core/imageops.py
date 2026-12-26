@@ -14,7 +14,7 @@ from pathlib import Path
 from . import settings
 from . import text as textmod
 from .errors import RingConvertError
-from .image import ANIMATED, ONE_FRAME_NOTE, Animation, _upright, animation, open_image, pages, save_image
+from .image import ANIMATED, ONE_FRAME_NOTE, PIL_FORMAT, Animation, _upright, animation, open_image, pages, save_image
 from .naming import Result, discard, output_path
 
 # ---------------------------------------------------------------- helpers
@@ -23,7 +23,7 @@ from .naming import Result, discard, output_path
 def load(src: Path):
     """The upright first frame of an image, ready for editing."""
     img = _upright(open_image(src))
-    if getattr(img, "n_frames", 1) > 1:
+    if getattr(img, "n_frames", 1) > 1 and img.format != "PSD":  # a PSD opens as the whole picture
         img.seek(0)
         img = img.copy()
     if img.mode not in ("RGB", "RGBA"):
@@ -38,6 +38,8 @@ def _apply(src: Path, render, suffix: str, fmt: str | None = None, keep_metadata
     result = Result()
     fmt = fmt or src.suffix.lower().lstrip(".") or "png"
     fmt = {"jpeg": "jpg", "tif": "tiff", "heif": "heic"}.get(fmt, fmt)
+    if fmt not in PIL_FORMAT:  # one we only read, e.g. SVG
+        fmt = "png"
     original = open_image(src)
     moving = animation(original)
     count = len(pages(original))

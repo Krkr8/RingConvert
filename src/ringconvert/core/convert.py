@@ -38,7 +38,7 @@ def convert(path: str | Path, target: str, progress: Progress = None,
         if target in IMAGE_FORMATS:
             return pdf.to_images(src, target, progress)
         if target == "txt":
-            return pdf.to_txt(src)
+            return pdf.to_txt(src, progress)
         if target == "docx":
             return pdf.to_docx(src, progress)
     elif kind in ("video", "audio"):

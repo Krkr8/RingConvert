@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from . import backends, procs, settings
+from . import backends, ocr, procs, settings
 from . import text as textmod
 from .detect import detect
 from .errors import BackendMissing, PasswordNeeded, RingConvertError
@@ -131,12 +131,34 @@ def to_images(src: Path, fmt: str, progress: Progress = None, dpi: int | None = 
     return result
 
 
-def to_txt(src: Path) -> Result:
+def _page_texts(doc, src: Path, result: Result, progress: Progress = None) -> list[str]:
+    """The text of each page; pages that are only a picture go through OCR."""
+    texts, pictures = [], 0
+    readable = ocr.available()
+    for i, page in enumerate(doc):
+        procs.check()
+        text = page.get_text("text", sort=True)
+        if not text.strip() and page.get_images():
+            pictures += 1
+            if readable:
+                text = ocr.read(render_page(doc, i, dpi=ocr.DPI))
+        texts.append(text)
+        if progress:
+            progress((i + 1) / doc.page_count)
+    if pictures and readable:
+        result.notes.append(ocr.NOTE)
+    elif pictures:
+        result.notes.append(f"{src.name} has pages that are only pictures; to read them: "
+                            f"{backends.HINTS['tesseract']}")
+    elif not any(text.strip() for text in texts):
+        result.notes.append(f"{src.name} has no text")
+    return texts
+
+
+def to_txt(src: Path, progress: Progress = None) -> Result:
     result = Result()
     with _open(src) as doc:
-        text = "\n\f".join(page.get_text("text", sort=True) for page in doc)
-    if not text.strip():
-        result.notes.append(f"{src.name} has no text layer (it may be a scan)")
+        text = "\n\f".join(_page_texts(doc, src, result, progress))
     dst = output_path(src, "txt", result=result)
     dst.write_text(text, encoding="utf-8")
     result.outputs.append(dst)
@@ -146,8 +168,14 @@ def to_txt(src: Path) -> Result:
 def to_docx(src: Path, progress: Progress = None) -> Result:
     if not backends.has_module("pdf2docx"):
         raise BackendMissing("pdf2docx", backends.HINTS["pdf2docx"])
-    _open(src).close()  # a clear error for a broken or locked file
     result = Result()
+    with _open(src) as doc:
+        scan = all(not page.get_text().strip() for page in doc) and any(page.get_images() for page in doc)
+        if scan and ocr.available():
+            return _scan_to_docx(doc, src, result, progress)
+    if scan:
+        result.notes.append(f"{src.name} is a scan, so the document holds pictures; to get text: "
+                            f"{backends.HINTS['tesseract']}")
     dst = output_path(src, "docx", result=result)
     task = json.dumps({"src": str(src), "dst": str(dst), "password": _passwords.get(src.resolve())})
     # The same Python with the same import path, wherever RingConvert runs from.
@@ -161,6 +189,26 @@ def to_docx(src: Path, progress: Progress = None) -> Result:
         raise
     if progress:
         progress(1.0)
+    result.outputs.append(dst)
+    return result
+
+
+def _scan_to_docx(doc, src: Path, result: Result, progress: Progress) -> Result:
+    """The words of a scan as plain paragraphs, one page of text per page."""
+    docx = backends.require_module("docx")
+    texts = _page_texts(doc, src, result, progress)
+    document = docx.Document()
+    for i, text in enumerate(texts):
+        if i:
+            document.add_page_break()
+        for paragraph in ocr.paragraphs(text):
+            document.add_paragraph(paragraph)
+    dst = output_path(src, "docx", result=result)
+    try:
+        document.save(str(dst))
+    except BaseException:
+        discard(dst)
+        raise
     result.outputs.append(dst)
     return result
 

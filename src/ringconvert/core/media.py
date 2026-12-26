@@ -15,10 +15,11 @@ from .naming import Result, discard, output_path
 
 Progress = Callable[[float], None] | None
 
-# Codecs each container takes as-is, so a remux can skip re-encoding.
+# Codecs each container takes as-is, so a remux can skip re-encoding. MP4 could
+# also hold MPEG-4 Visual (DivX) and AC-3, but phones and browsers don't play those.
 _COPY_OK = {
-    "mp4": ({"h264", "hevc", "av1", "mpeg4"}, {"aac", "mp3", "alac", "ac3", "eac3"}),
-    "mov": ({"h264", "hevc", "prores", "mpeg4", "mjpeg"}, {"aac", "alac", "mp3", "pcm_s16le", "pcm_s24le"}),
+    "mp4": ({"h264", "hevc", "av1"}, {"aac", "mp3", "alac"}),
+    "mov": ({"h264", "hevc", "prores", "mjpeg"}, {"aac", "alac", "mp3", "pcm_s16le", "pcm_s24le"}),
     "webm": ({"vp8", "vp9", "av1"}, {"opus", "vorbis"}),
     "mkv": (None, None),  # Matroska holds anything
     "mp3": (set(), {"mp3"}),

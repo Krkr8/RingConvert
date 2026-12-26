@@ -33,7 +33,8 @@ _LO_FILTERS = {
 _LO_HTML = {"document": "html:XHTML Writer File:UTF8", "spreadsheet": "html:HTML (StarCalc)"}
 
 # Formats pandoc reads/writes, by our extension.
-_PANDOC_IN = {"docx": "docx", "odt": "odt", "md": "markdown", "html": "html", "rtf": "rtf"}
+_PANDOC_IN = {"docx": "docx", "odt": "odt", "md": "markdown", "html": "html", "rtf": "rtf",
+              "epub": "epub"}
 _PANDOC_OUT = {"docx": "docx", "odt": "odt", "md": "gfm", "html": "html", "txt": "plain"}
 
 
@@ -139,6 +140,11 @@ def convert(src: Path, kind: str, src_fmt: str, target: str) -> Result:
             tmp = Path(tmp)
             if kind == "text":
                 _convert_text(src, src_fmt, target, dst, tmp)
+            elif src_fmt == "epub" and target not in ("md", "html", "txt"):
+                # LibreOffice can't read it, pandoc can't write PDF or RTF.
+                middle = tmp / f"{src.stem}.docx"
+                pandoc(src, src_fmt, "docx", middle)
+                _move_into(middle if target == "docx" else libreoffice(middle, target, tmp, kind), dst)
             elif kind == "document" and target == "md":
                 if src_fmt not in _PANDOC_IN:
                     src, src_fmt = libreoffice(src, "docx", tmp, kind), "docx"

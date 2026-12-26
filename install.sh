@@ -41,6 +41,7 @@ PACKAGES=(
     python3-pip python3-gobject gtk4 libadwaita
     python3-pillow python3-PyMuPDF python3-img2pdf python3-pytest
     ghostscript perl-Image-ExifTool pandoc-cli libavif-tools
+    librsvg2-tools libjxl-utils tesseract tesseract-langpack-eng
     libreoffice-writer libreoffice-calc libreoffice-impress
     nautilus-python
 )
@@ -83,7 +84,7 @@ say "Installing Python packages for your user (pip --user)"
 mapfile -t LIBRARIES < <(python3 -c '
 import tomllib
 with open("pyproject.toml", "rb") as f:
-    print(*tomllib.load(f)["project"]["dependencies"], sep="\n")')
+    print(*tomllib.load(f)["project"]["optional-dependencies"]["extra"], sep="\n")')
 python3 -m pip install --user --upgrade "${LIBRARIES[@]}"
 # Up to 1.0.0 RingConvert was a pip package too.
 if python3 -m pip show ringconvert >/dev/null 2>&1; then
