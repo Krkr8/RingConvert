@@ -119,3 +119,32 @@ def test_presentation_to_images(pptx_file):
     outs = convert(pptx_file, "png").outputs
     assert [o.name for o in outs] == ["Deck 1.png", "Deck 2.png"]
     assert all(o.parent == pptx_file.parent for o in outs)
+
+
+FLAT_ODS = """<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet">
+ <office:body><office:spreadsheet>{}</office:spreadsheet></office:body>
+</office:document>
+"""
+SHEET = ('<table:table table:name="{0}"><table:table-row><table:table-cell office:value-type="string">'
+         "<text:p>in {0}</text:p></table:table-cell></table:table-row></table:table>")
+
+
+@needs("libreoffice")
+@pytest.mark.parametrize("sheets, names", [
+    (["Income", "Costs 2026"], ["Budget Income.csv", "Budget Costs 2026.csv"]),
+    (["Only"], ["Budget.csv"]),
+])
+def test_every_sheet_becomes_a_csv(tmp_path, sheets, names):
+    from ringconvert.core.office import libreoffice
+
+    flat = tmp_path / "src" / "Budget.fods"
+    flat.parent.mkdir()
+    flat.write_text(FLAT_ODS.format("".join(SHEET.format(s) for s in sheets)), encoding="utf-8")
+    book = libreoffice(flat, "xlsx", tmp_path, "spreadsheet")
+    outs = convert(book, "csv").outputs
+    assert [o.name for o in outs] == names
+    assert [o.read_text().strip() for o in outs] == [f"in {s}" for s in sheets]

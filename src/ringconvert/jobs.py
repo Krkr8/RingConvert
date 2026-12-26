@@ -92,14 +92,16 @@ def _names(paths: list[Path], limit: int = 3) -> str:
     return ", ".join(names[:limit]) + f" and {len(names) - limit} more"
 
 
-def build_notification(job: Job, result: Result, failures: Failures) -> Gio.Notification:
+def summary(job: Job, result: Result, failures: Failures) -> tuple[str, str]:
+    """(title, body) of the notification that reports a job."""
     fmt = label(job.target)
     done_title, failed_title = TOOL_TITLES.get(
         job.target, (f"Converted to {fmt}", f"Couldn't convert to {fmt}"))
     if failures and not result.outputs:
         title = failed_title
         lines = [f"{path.name}: {exc}" for path, exc in failures[:3]]
-        priority = Gio.NotificationPriority.HIGH
+    elif not result.outputs:  # e.g. Compress on files that can't get smaller
+        title, lines = "Nothing to do", []
     else:
         if failures:
             done = len(job.paths) - len(failures)
@@ -109,12 +111,17 @@ def build_notification(job: Job, result: Result, failures: Failures) -> Gio.Noti
             title = done_title
         lines = [_names(result.outputs)]
         lines += [f"{path.name}: {exc}" for path, exc in failures[:2]]
-        priority = Gio.NotificationPriority.NORMAL
     lines += result.notes[:2]
+    return title, "\n".join(lines)
+
+
+def build_notification(job: Job, result: Result, failures: Failures) -> Gio.Notification:
+    title, body = summary(job, result, failures)
     notification = Gio.Notification.new(title)
-    notification.set_body("\n".join(lines))
+    notification.set_body(body)
     notification.set_icon(Gio.ThemedIcon.new(APP_ID))
-    notification.set_priority(priority)
+    failed = failures and not result.outputs
+    notification.set_priority(Gio.NotificationPriority.HIGH if failed else Gio.NotificationPriority.NORMAL)
     if result.outputs:
         # Handled by the app's "show-in-files" action; GNOME starts the app
         # over D-Bus for it if it has quit since.

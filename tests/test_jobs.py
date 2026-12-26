@@ -34,3 +34,9 @@ def test_tool_notification_titles(tmp_path):
     note = jobs.build_notification(job, Result(outputs=[tmp_path / "a Cropped.png"]), [])
     assert note is not None
     assert jobs.TOOL_TITLES["crop"][0] == "Cropped"
+
+
+def test_notification_when_there_was_nothing_to_do(tmp_path):
+    job = jobs.Job([tmp_path / "a.jpg"], "compress", None, None, lambda p, _progress: Result())
+    title, body = jobs.summary(job, Result(notes=["a.jpg is already small"]), [])
+    assert title == "Nothing to do" and body == "a.jpg is already small"

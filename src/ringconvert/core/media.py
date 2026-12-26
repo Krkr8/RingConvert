@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Callable
 
@@ -27,6 +28,11 @@ _COPY_OK = {
     "wav": (set(), {"pcm_s16le", "pcm_s24le", "pcm_f32le"}),
 }
 AUDIO_ONLY = {"mp3", "m4a", "wav", "ogg", "flac"}
+
+# Subtitles: the ones ffmpeg can rewrite as text, and each container's codec.
+_TEXT_SUBTITLES = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
+_SUBTITLE_CODEC = {"mp4": "mov_text", "mov": "mov_text", "webm": "webvtt", "mkv": "srt"}
+_MKV_SUBTITLES = {"subrip", "ass", "ssa", "webvtt", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"}
 
 
 def probe(src: Path) -> dict:
@@ -67,12 +73,36 @@ def h264_args(quality: int) -> list[str]:
     raise RingConvertError("ffmpeg has no H.264 encoder (install ffmpeg from RPM Fusion)")
 
 
-def video_args(target: str, quality: int = 20) -> list[str]:
+def video_args(target: str, quality: int = 20, stream: dict | None = None) -> list[str]:
+    """Encoder args for `target`; `stream` (ffprobe's) is the video to encode."""
     if target == "webm":
         crf = str(min(63, quality + 13))  # VP9's CRF scale sits higher than x264's
         return ["-c:v", "libvpx-vp9", "-crf", crf, "-b:v", "0", "-row-mt", "1",
                 "-deadline", "good", "-cpu-used", "4", "-pix_fmt", "yuv420p"]
-    return h264_args(quality)
+    args = h264_args(quality)
+    if stream and (stream.get("width", 0) % 2 or stream.get("height", 0) % 2):
+        # H.264 needs even sizes; cropping a line stays sharp, scaling wouldn't.
+        args += ["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0"]
+    return args
+
+
+def subtitle_args(info: dict, target: str) -> tuple[list[str], list[str]]:
+    """(args, notes) that carry the subtitles over in a codec `target` can hold."""
+    args, dropped = [], 0
+    kept = 0
+    for i, stream in enumerate(_streams(info, "subtitle")):
+        codec = stream.get("codec_name", "")
+        if target == "mkv" and codec in _MKV_SUBTITLES:
+            use = "copy"
+        elif target in _SUBTITLE_CODEC and codec in _TEXT_SUBTITLES:
+            use = _SUBTITLE_CODEC[target]
+        else:
+            dropped += 1
+            continue
+        args += ["-map", f"0:s:{i}", f"-c:s:{kept}", use]
+        kept += 1
+    notes = [f"Some subtitles can't be stored in {target.upper()} and were left out"] if dropped else []
+    return args, notes
 
 
 def audio_args(target: str, bitrate: str | None = None) -> list[str]:
@@ -94,17 +124,19 @@ def run_ffmpeg(args: list[str], dst: Path, total: float, progress: Progress) -> 
     exe = backends.require_program("ffmpeg")
     cmd = [exe, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
            "-progress", "pipe:1", "-nostats", *args, str(dst)]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        if progress and total > 0 and line.startswith("out_time_us="):
-            try:
-                progress(min(1.0, int(line.split("=", 1)[1]) / 1e6 / total))
-            except ValueError:
-                pass
-    stderr = proc.stderr.read() if proc.stderr else ""
-    if proc.wait() != 0:
-        raise RingConvertError(f"ffmpeg failed: {stderr.strip()[-400:]}")
+    # Errors go to a file: a pipe nobody reads fills up, and ffmpeg then waits forever.
+    with tempfile.TemporaryFile("w+", errors="replace") as errors:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors, text=True)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            if progress and total > 0 and line.startswith("out_time_us="):
+                try:
+                    progress(min(1.0, int(line.split("=", 1)[1]) / 1e6 / total))
+                except ValueError:
+                    pass
+        if proc.wait() != 0:
+            errors.seek(0)
+            raise RingConvertError(f"ffmpeg failed: {errors.read().strip()[-400:]}")
     if progress:
         progress(1.0)
 
@@ -115,13 +147,14 @@ def _gif_args(src: Path) -> list[str]:
     return ["-i", str(src), "-filter_complex", graph, "-loop", "0"]
 
 
-def build_args(src: Path, info: dict, target: str) -> list[str]:
+def build_args(src: Path, info: dict, target: str) -> tuple[list[str], list[str]]:
+    """(ffmpeg args, notes for the user) to convert `src` to `target`."""
     video = _streams(info, "video")
     audio = _streams(info, "audio")
     if target == "gif":
         if not video:
             raise RingConvertError(f"{src.name} has no video")
-        return _gif_args(src)
+        return _gif_args(src), []
     if target in AUDIO_ONLY and not audio:
         raise RingConvertError(f"{src.name} has no audio track")
     vcopy, acopy = _COPY_OK[target]
@@ -134,7 +167,7 @@ def build_args(src: Path, info: dict, target: str) -> list[str]:
         if vcopy is None or video[0].get("codec_name") in vcopy:
             args += ["-c:v", "copy"]
         else:
-            args += video_args(target)
+            args += video_args(target, stream=video[0])
     if audio:
         if acopy is None or all(a.get("codec_name") in acopy for a in audio):
             args += ["-c:a", "copy"]
@@ -142,15 +175,17 @@ def build_args(src: Path, info: dict, target: str) -> list[str]:
             args += audio_args(target)
     if target in ("mp4", "mov", "m4a"):
         args += ["-movflags", "+faststart"]
-    if target == "mkv":
-        args += ["-map", "0:s?", "-c:s", "copy"]
-    return args
+    notes = []
+    if target not in AUDIO_ONLY:
+        subtitles, notes = subtitle_args(info, target)
+        args += subtitles
+    return args, notes
 
 
 def convert(src: Path, target: str, progress: Progress = None) -> Result:
     info = probe(src)
-    args = build_args(src, info, target)
-    result = Result()
+    args, notes = build_args(src, info, target)
+    result = Result(notes=notes)
     dst = output_path(src, target, result=result)
     try:
         run_ffmpeg(args, dst, duration(info), progress)
@@ -162,8 +197,12 @@ def convert(src: Path, target: str, progress: Progress = None) -> Result:
 
 
 def strip_metadata(src: Path, dst: Path) -> None:
-    run_ffmpeg(["-i", str(src), "-map", "0", "-map_metadata", "-1", "-map_chapters", "-1",
-                "-c", "copy", "-fflags", "+bitexact"], dst, 0, None)
+    args = ["-i", str(src), "-map", "0", "-map", "-0:d?", "-map_metadata", "-1", "-map_chapters", "-1",
+            "-c", "copy", "-fflags", "+bitexact"]
+    if any(s.get("codec_type") == "attachment" for s in probe(src).get("streams", [])):
+        args += ["-map_metadata:s:t", "0:s:t"]  # a Matroska font needs its file name
+    # Data tracks (camera timecode, GPS) are metadata too, and MP4 can't take them copied.
+    run_ffmpeg(args, dst, 0, None)
 
 
 def compress(src: Path, dst: Path, progress: Progress = None) -> None:
@@ -180,9 +219,10 @@ def compress(src: Path, dst: Path, progress: Progress = None) -> None:
     else:
         args += ["-map", "0:v:0?", "-map", "0:a?"]
         if video:
-            args += video_args(target, quality=28)
+            args += video_args(target, quality=28, stream=video[0])
         if audio:
             args += audio_args("webm" if target == "webm" else "m4a", bitrate="128k")
+        args += subtitle_args(info, target)[0]
         if target in ("mp4", "mov"):
             args += ["-movflags", "+faststart"]
     run_ffmpeg(args, dst, duration(info), progress)

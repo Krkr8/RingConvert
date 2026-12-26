@@ -209,6 +209,29 @@ def test_second_monitor(shell, marks):
     marks.ext(f"centred on ({x}, {y}) at ({left}, {top}) on monitor 1")
 
 
+def test_says_when_the_app_does_not_answer(shell, marks):
+    shell.call(APP_ID, "/io/github/krkr8/RingConvert", "org.gtk.Actions", "Activate",
+               ("quit", [], {}), "(sava{sv})")
+    shell.wait_for(lambda: not shell.has_owner(APP_ID), "the app to quit")
+    # Hold its name without its interface, so no installed copy gets started either.
+    bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+    shell.call(*bus, "RequestName", (APP_ID, 4), "(su)")
+    try:
+        start_drag(shell, 640, 400)
+        shell.input.tap("Shift_L")
+        marks.ext("app unavailable")
+        time.sleep(0.3)
+        shell.input.tap("Shift_L")
+        time.sleep(0.5)
+        assert not any("app unavailable" in line for line in marks.ext_lines())  # said once
+        shell.input.button(False)
+        time.sleep(0.3)
+    finally:
+        shell.call(*bus, "ReleaseName", (APP_ID,), "(s)")
+        shell.spawn([sys.executable, "-m", "ringconvert.app", "--service"], "app.log")
+        shell.wait_for(lambda: shell.has_owner(APP_ID), "the app", 20)
+
+
 def test_disable_removes_everything(shell, marks):
     assert shell.extension_call("DisableExtension") == (True,)
     marks.ext("disabled")

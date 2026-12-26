@@ -2,6 +2,34 @@
 
 All notable changes to RingConvert. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Security
+- Redacting a PDF now really removes what's under a box in two cases where it didn't: on rotated
+  pages the box missed the text, and the values of form fields stayed in the file. Comments under
+  a box, bookmarks, attached files and alternative texts are removed as well. **If you redacted a
+  PDF form or a rotated page with 1.0.0 or older, check that copy and redact the original again.**
+
+### Fixed
+- RingConvert starts at login on GNOME 51, which ignored the old autostart entry.
+- RingConvert keeps working after a Fedora upgrade brings a new Python. If it can't start, or
+  drag + Shift gets no answer, a notification says so.
+- PDF annotations land where you draw them on rotated pages.
+- Annotation text works in any script (Arabic, Japanese, …), on images and in PDFs.
+- Videos with an odd width or height convert to MP4 and MOV.
+- Subtitles are kept between MP4, MOV, MKV and WEBM; picture subtitles that a format can't hold are
+  left out with a note. MP4 files with subtitles no longer fail to become MKV.
+- Metadata can be stripped from videos with a timecode track, and from BMP images.
+- A damaged video can't make a conversion hang any more.
+- Every page of a TIFF and every sheet of a workbook is converted (`Name 1.jpg`, `Name Sheet.csv`).
+- Crop, Edit, Annotate and Redact keep animations moving.
+- Phone photos that hold a second picture (MPO) are turned the right way up.
+- Compress never leaves a copy that isn't smaller than the original.
+
+### Changed
+- `install.sh` writes the `ringconvert` commands itself and uses pip only for the libraries.
+- The tests run on GitHub for every pull request.
+
 ## [1.0.0] - 2026-11-14
 
 First public release.
@@ -27,5 +55,6 @@ First public release.
 Initial version: convert and tools rings, drag + Shift through the Shell extension, keyboard
 shortcut, Files right-click menu, Open With, command-line tool, background service.
 
+[Unreleased]: https://github.com/Krkr8/RingConvert/compare/v1.0.0...main
 [1.0.0]: https://github.com/Krkr8/RingConvert/releases/tag/v1.0.0
 [0.1.0]: https://github.com/Krkr8/RingConvert/commit/750d4da

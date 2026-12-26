@@ -10,7 +10,7 @@ from typing import Callable
 from . import backends, media
 from .detect import FileInfo
 from .errors import RingConvertError, Unsupported
-from .image import open_image, save_image
+from .image import animation, open_image, pages, save_image
 from .naming import Result, discard, output_path
 
 Progress = Callable[[float], None] | None
@@ -22,9 +22,14 @@ def _image(src: Path, fmt: str, dst: Path) -> None:
     from PIL import ImageOps
 
     img = open_image(src)
-    if getattr(img, "n_frames", 1) > 1:
-        save_image(img, dst, fmt, quality=IMAGE_QUALITY, keep_metadata=False,
-                   optimize=True, all_frames=img)
+    moving = animation(img)
+    if moving:
+        save_image(img, dst, fmt, quality=IMAGE_QUALITY, keep_metadata=False, optimize=True, frames=moving)
+        return
+    stills = pages(img)
+    if len(stills) > 1:
+        first, *rest = stills
+        first.save(dst, "TIFF", compression="tiff_lzw", save_all=True, append_images=rest)
         return
     img = ImageOps.exif_transpose(img)
     if fmt == "png":
@@ -63,9 +68,10 @@ def compress(info: FileInfo, progress: Progress = None) -> Result:
         raise
     before, after = src.stat().st_size, dst.stat().st_size
     if after >= before:
-        result.notes.append(f"{src.name} was already well compressed; the copy isn't smaller")
-    else:
-        result.notes.append(f"{_size(before)} → {_size(after)} ({100 - after * 100 // before}% smaller)")
+        discard(dst)
+        result.notes.append(f"{src.name} is already well compressed, so no copy was made")
+        return result
+    result.notes.append(f"{_size(before)} → {_size(after)} ({100 - after * 100 // before}% smaller)")
     result.outputs.append(dst)
     return result
 

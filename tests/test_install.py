@@ -92,6 +92,8 @@ OURS = [
     "data/nautilus-python/extensions/ringconvert-nautilus.py",
     f"data/gnome-shell/extensions/{UUID}/extension.js",
     f"data/gnome-shell/extensions/{UUID}/metadata.json",
+    "home/.local/bin/ringconvert",
+    "home/.local/bin/ringconvert-cli",
 ]
 
 
@@ -132,6 +134,45 @@ def test_install_then_uninstall_leaves_only_the_users_settings(home):
     assert home.get(ours, "command") == "''"
     assert home.get(ours, "enable-in-lockscreen") == "false"
     home.run("./uninstall.sh", "--user-only")  # nothing left to remove: still fine
+
+
+def test_gnome_starts_the_service_at_login():
+    # GNOME 51 skips entries that ask for a startup phase.
+    entry = configparser.ConfigParser(interpolation=None)
+    entry.read(ROOT / f"data/autostart/{APP_ID}.desktop")
+    assert not [key for key in entry["Desktop Entry"] if "phase" in key.lower()]
+
+
+@needs_gsettings
+def test_commands_survive_a_new_python(home):
+    """They run with nothing in Python's own folders, as after a Fedora upgrade."""
+    home.run("./install.sh", "--user-only")
+    cli = home.user / ".local/bin/ringconvert-cli"
+    out = home.call(str(cli), "--version", PYTHONNOUSERSITE="1", PYTHONPATH=None)
+    assert out.returncode == 0 and "ringconvert-cli" in out.stdout, out.stderr
+
+
+@needs_gsettings
+def test_a_launcher_that_cannot_start_says_so(home):
+    home.run("./install.sh", "--user-only")
+    launcher = home.user / ".local/bin/ringconvert"
+    launcher.write_text(launcher.read_text().replace(str(ROOT / "src"), "/nonexistent"))
+    told = home.config.parent / "told"
+    notify = home.config.parent / "bin/notify-send"
+    notify.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{told}"\n')
+    notify.chmod(0o755)
+    proc = home.call(str(launcher), "--show", PYTHONNOUSERSITE="1", PYTHONPATH=None)
+    assert proc.returncode == 1 and "install.sh" in proc.stderr
+    assert "RingConvert can't start" in told.read_text()
+
+
+@needs_gsettings
+def test_uninstall_leaves_other_programs_with_our_name(home):
+    other = home.user / ".local/bin/ringconvert"
+    other.parent.mkdir(parents=True)
+    other.write_text("#!/bin/sh\necho something else\n")
+    home.run("./uninstall.sh", "--user-only")
+    assert other.is_file()
 
 
 @needs_gsettings

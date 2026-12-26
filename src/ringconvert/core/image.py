@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import backends
@@ -76,11 +77,48 @@ def open_image(path: Path):
     return img
 
 
+@dataclass
+class Animation:
+    frames: list  # complete RGBA pictures
+    durations: list[int]  # ms
+    loop: int = 0
+
+
+def animation(img) -> Animation | None:
+    """The frames of an animated image; None for a still one.
+
+    Several pictures in one file aren't always an animation: TIFF pages (see
+    `pages`), the extra picture phones add to a JPEG (MPO), icon sizes, layers.
+    """
+    from PIL import ImageSequence
+
+    if getattr(img, "n_frames", 1) < 2 or img.format not in ("GIF", "PNG", "WEBP", "AVIF"):
+        return None
+    frames, durations = [], []
+    for frame in ImageSequence.Iterator(img):
+        durations.append(frame.info.get("duration", 100))
+        frames.append(frame.convert("RGBA"))
+    img.seek(0)
+    return Animation(frames, durations, img.info.get("loop", 0))
+
+
+def pages(img) -> list:
+    """Every page of a TIFF; any other image is one page."""
+    if img.format != "TIFF" or getattr(img, "n_frames", 1) < 2:
+        return [img]
+    result = []
+    for i in range(img.n_frames):
+        img.seek(i)
+        result.append(img.copy())
+    img.seek(0)
+    return result
+
+
 def _upright(img):
-    """Apply EXIF orientation to a single-frame image."""
+    """Apply EXIF orientation to a still image."""
     from PIL import ImageOps
 
-    if getattr(img, "n_frames", 1) > 1:
+    if getattr(img, "is_animated", False) and img.format in ("GIF", "PNG", "WEBP", "AVIF"):
         return img
     return ImageOps.exif_transpose(img)
 
@@ -114,8 +152,9 @@ def _prepare(img, fmt: str):
 
 
 def save_image(img, dst: Path, fmt: str, *, quality: int = 92, keep_metadata: bool = True,
-               optimize: bool = False, all_frames=None) -> None:
-    """Save a Pillow image as `fmt` (our canonical extension) at `dst`."""
+               optimize: bool = False, frames: Animation | None = None) -> None:
+    """Save a Pillow image as `fmt` (our canonical extension) at `dst`.
+    `frames` are written instead where `fmt` can hold an animation."""
     fmt = fmt.lower()
     kwargs: dict = {}
     if keep_metadata:
@@ -137,9 +176,6 @@ def save_image(img, dst: Path, fmt: str, *, quality: int = 92, keep_metadata: bo
     if fmt == "tiff":
         kwargs["compression"] = "tiff_lzw"
 
-    frames = None
-    if all_frames is not None and fmt in ANIMATED and getattr(all_frames, "n_frames", 1) > 1:
-        frames = _frames(all_frames, fmt)
     if fmt == "heic" and not _register_heif():
         raise BackendMissing("pillow_heif", backends.HINTS["pillow_heif"])
 
@@ -150,35 +186,33 @@ def save_image(img, dst: Path, fmt: str, *, quality: int = 92, keep_metadata: bo
             _avif_via_cli(png, dst, decode=False)
         return
 
-    if frames:
-        first, rest, durations = frames
+    if frames and fmt in ANIMATED:
+        first, *rest = (_prepare(frame, fmt) for frame in frames.frames)
         first.save(dst, PIL_FORMAT[fmt], save_all=True, append_images=rest,
-                   duration=durations, loop=all_frames.info.get("loop", 0), **kwargs)
+                   duration=frames.durations, loop=frames.loop, **kwargs)
     else:
         _prepare(img, fmt).save(dst, PIL_FORMAT[fmt], **kwargs)
 
 
-def _frames(img, fmt: str):
-    from PIL import ImageSequence
-
-    frames, durations = [], []
-    for frame in ImageSequence.Iterator(img):
-        durations.append(frame.info.get("duration", 100))
-        frames.append(_prepare(frame.convert("RGBA"), fmt))
-    return frames[0], frames[1:], durations
+ONE_FRAME_NOTE = "Only the first frame of the animation was used"
 
 
 def convert(src: Path, fmt: str) -> Result:
     result = Result()
     img = open_image(src)
-    animated = getattr(img, "n_frames", 1) > 1
-    dst = output_path(src, fmt, result=result)
-    try:
-        save_image(_upright(img), dst, fmt, all_frames=img if animated else None)
-    except BaseException:
-        discard(dst)
-        raise
-    result.outputs.append(dst)
+    moving = animation(img)
+    if moving and fmt not in ANIMATED:
+        result.notes.append(ONE_FRAME_NOTE)
+    stills = pages(img)
+    for i, page in enumerate(stills):
+        suffix = f" {i + 1}" if len(stills) > 1 else ""
+        dst = output_path(src, fmt, suffix, result)
+        try:
+            save_image(_upright(page), dst, fmt, frames=moving)
+        except BaseException:
+            discard(dst)
+            raise
+        result.outputs.append(dst)
     return result
 
 
@@ -219,8 +253,8 @@ def to_docx(srcs: list[Path], dst: Path) -> None:
     document = docx.Document()
     section = document.sections[0]
     with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
-        for i, src in enumerate(srcs):
-            img = _upright(open_image(src))
+        for i, page in enumerate(page for src in srcs for page in pages(open_image(src))):
+            img = _upright(page)
             w, h = img.size
             if i == 0 and w > h:
                 section.orientation = WD_ORIENT.LANDSCAPE

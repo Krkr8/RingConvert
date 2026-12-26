@@ -66,6 +66,7 @@ export default class RingConvertExtension extends Extension {
         this._shiftDown = false;
         this._pollId = 0;
         this._request = null;           // {x, y, time} of our last Show
+        this._warned = false;           // told the user the app doesn't answer
         this._escapeAction = Meta.KeyBindingAction.NONE;
         try {
             this._connectAll();
@@ -160,11 +161,26 @@ export default class RingConvertExtension extends Extension {
             (connection, result) => {
                 try {
                     connection.call_finish(result);
+                    this._warned = false;
                 } catch (e) {
-                    if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                        logFailure(`${method} call`, e);
+                    if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        return;
+                    logFailure(`${method} call`, e);
+                    if (method !== 'Hide')
+                        this._warn();
                 }
             });
+    }
+
+    // Without this, Shift would just do nothing. Once, until a call works again.
+    _warn() {
+        if (this._warned)
+            return;
+        this._warned = true;
+        debug('app unavailable');
+        Main.notifyError('RingConvert didn’t answer',
+            'Drag and Shift needs the RingConvert app. Install it again from ' +
+            'github.com/Krkr8/RingConvert if this keeps happening.');
     }
 
     // ------------------------------------------------------------ the drag
