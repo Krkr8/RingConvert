@@ -18,7 +18,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-from ..core import imageops, pdf  # noqa: E402
+from ..core import imageops, pdf, text  # noqa: E402
 from . import Segmented, ToolDialog, icon_button, row, swatch_class  # noqa: E402
 from .canvas import DocCanvas, PageNav, Pages  # noqa: E402
 
@@ -77,13 +77,7 @@ def draw_shape(cr: cairo.Context, shape: dict) -> None:
     elif kind == "text" and pts:
         size = float(shape.get("size", text_size(width)))
         cr.set_source_rgb(r, g, b)
-        cr.select_font_face("DejaVu Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(size)
-        x, y = pts[0]
-        for i, line in enumerate(shape.get("text", "").splitlines()):
-            cr.move_to(x, y + size * 0.95 + i * size * 1.2)
-            cr.show_text(line)
-        cr.new_path()
+        text.show(cr, *pts[0], shape.get("text", ""), size)
 
 
 class AnnotateCanvas(DocCanvas):
@@ -270,10 +264,10 @@ class AnnotateDialog(ToolDialog):
         popover.set_pointing_to(rect)
 
         def commit(_entry) -> None:
-            text = entry.get_text().strip()
-            if text:
+            words = entry.get_text().strip()
+            if words:
                 shape = self.canvas._new(x, y)
-                shape.update(type="text", text=text, size=text_size(self.width))
+                shape.update(type="text", text=words, size=text_size(self.width))
                 self.canvas.add(shape)
             popover.popdown()
 
