@@ -11,8 +11,9 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import text as textmod
 from .errors import RingConvertError
-from .image import _upright, open_image, save_image
+from .image import ANIMATED, ONE_FRAME_NOTE, Animation, _upright, animation, open_image, pages, save_image
 from .naming import Result, discard, output_path
 
 # ---------------------------------------------------------------- helpers
@@ -29,15 +30,31 @@ def load(src: Path):
     return img
 
 
-def _write(src: Path, img, suffix: str, fmt: str | None = None, keep_metadata: bool = True) -> Result:
+def _apply(src: Path, render, suffix: str, fmt: str | None = None, keep_metadata: bool = True,
+           still: bool = False) -> Result:
+    """Write `render(picture)` as `src`'s name plus `suffix`: every frame of an
+    animation, else the picture `load` shows in the dialogs."""
     result = Result()
     fmt = fmt or src.suffix.lower().lstrip(".") or "png"
     fmt = {"jpeg": "jpg", "tif": "tiff", "heif": "heic"}.get(fmt, fmt)
+    original = open_image(src)
+    moving = animation(original)
+    count = len(pages(original))
+    frames = None
+    if moving and fmt in ANIMATED and not still:
+        frames = Animation([render(f) for f in moving.frames], moving.durations, moving.loop)
+        img = frames.frames[0]
+    else:
+        img = render(load(src))
+        if moving:
+            result.notes.append(ONE_FRAME_NOTE)
+        elif count > 1:
+            result.notes.append(f"Only page 1 of {count} was kept")
     dst = output_path(src, fmt, suffix, result)
     try:
-        # Keep the ICC profile so colours don't shift; EXIF orientation was
-        # already applied to the pixels, so drop EXIF unless asked to keep it.
-        save_image(img, dst, fmt, quality=92, keep_metadata=keep_metadata)
+        # The ICC profile stays so colours don't shift. EXIF orientation is
+        # already in the pixels (load).
+        save_image(img, dst, fmt, quality=92, keep_metadata=keep_metadata, frames=frames)
     except BaseException:
         discard(dst)
         raise
@@ -91,11 +108,11 @@ def render_crop(img, box: tuple[int, int, int, int]):
 
 def crop(src: Path, box: tuple[int, int, int, int] | None = None, ratio: str | None = None) -> Result:
     """Crop to `box` (x, y, w, h in px), or the largest centred `ratio` box."""
-    img = load(src)
     if box is None:
+        img = load(src)
         r = ratio_value(ratio)
         box = fit_ratio(img.width, img.height, r) if r else (0, 0, img.width, img.height)
-    return _write(src, render_crop(img, box), " Cropped")
+    return _apply(src, lambda img: render_crop(img, box), " Cropped")
 
 
 # ---------------------------------------------------------------- edit
@@ -143,7 +160,7 @@ def render_edit(img, p: EditParams):
 
 
 def edit(src: Path, params: EditParams) -> Result:
-    return _write(src, render_edit(load(src), params), " Edited")
+    return _apply(src, lambda img: render_edit(img, params), " Edited")
 
 
 # ---------------------------------------------------------------- add background
@@ -264,8 +281,9 @@ def render_background(img, bg: Background, padding: int = 120, corners: int = 40
 
 def add_background(src: Path, bg: Background | None = None, padding: int = 120,
                    corners: int = 40, shadow: int = 24, ratio: str | None = "auto") -> Result:
-    out = render_background(load(src), bg or Background(), padding, corners, shadow, ratio)
-    return _write(src, out, " With Background", fmt="png", keep_metadata=False)
+    bg = bg or Background()
+    return _apply(src, lambda img: render_background(img, bg, padding, corners, shadow, ratio),
+                  " With Background", fmt="png", keep_metadata=False, still=True)
 
 
 # ---------------------------------------------------------------- annotate
@@ -275,18 +293,6 @@ def add_background(src: Path, bg: Background | None = None, padding: int = 120,
 #    "points": [[x, y], ...]  (arrow/rect/highlight: 2 points, pen: many, text: 1),
 #    "color": "#e8462a", "width": 6, "text": "...", "size": 32}
 # Coordinates are in image pixels.
-
-
-def _font(size: int):
-    from PIL import ImageFont
-
-    for name in ("DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
-                 "/usr/share/fonts/google-noto/NotoSans-Bold.ttf", "Cantarell-Bold.otf"):
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            continue
-    return ImageFont.load_default(size)
 
 
 def render_annotations(img, shapes: list[dict]):
@@ -320,8 +326,11 @@ def render_annotations(img, shapes: list[dict]):
         elif kind == "text":
             if not pts:
                 raise RingConvertError("text needs a position")
-            draw.multiline_text(pts[0], shape.get("text", ""), fill=color,
-                                font=_font(int(shape.get("size", 32))))
+            words = textmod.render(shape.get("text", ""), float(shape.get("size", 32)), color[:3])
+            layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+            layer.paste(words, (round(pts[0][0]), round(pts[0][1])))
+            overlay = Image.alpha_composite(overlay, layer)
+            draw = ImageDraw.Draw(overlay)
         else:
             raise RingConvertError(f"Unknown annotation type {kind!r}")
     out = Image.alpha_composite(base, overlay)
@@ -342,7 +351,7 @@ def _arrow(draw, start, end, color, width):
 
 
 def annotate(src: Path, shapes: list[dict]) -> Result:
-    return _write(src, render_annotations(load(src), shapes), " Annotated")
+    return _apply(src, lambda img: render_annotations(img, shapes), " Annotated")
 
 
 # ---------------------------------------------------------------- redact
@@ -363,4 +372,4 @@ def redact(src: Path, rects: list[tuple[float, float, float, float]]) -> Result:
     an EXIF thumbnail would otherwise still show what was redacted."""
     if not rects:
         raise RingConvertError("Nothing to redact")
-    return _write(src, render_redactions(load(src), rects), " Redacted", keep_metadata=False)
+    return _apply(src, lambda img: render_redactions(img, rects), " Redacted", keep_metadata=False)

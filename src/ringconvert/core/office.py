@@ -23,7 +23,9 @@ _LO_FILTERS = {
     "rtf": "rtf",
     "xlsx": "xlsx:Calc MS Excel 2007 XML",
     "ods": "ods",
-    "csv": "csv:Text - txt - csv (StarCalc):44,34,76",
+    # Comma, double quote, UTF-8, from line 1; the last field, -1, writes every
+    # sheet to a file of its own: Name-Sheet.csv.
+    "csv": "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1",
     "pptx": "pptx:Impress MS PowerPoint 2007 XML",
     "odp": "odp",
     "txt": "txt:Text (encoded):UTF8",
@@ -40,7 +42,8 @@ def _move_into(tmp_file: Path, dst: Path) -> None:
 
 
 def libreoffice(src: Path, target: str, out_dir: Path, kind: str | None = None) -> Path:
-    """Run LibreOffice headless and return the produced file in `out_dir`."""
+    """Run LibreOffice headless and return the produced file in `out_dir`
+    (for CSV the first of them, see `_sheets`)."""
     soffice = backends.require_program("libreoffice")
     if target == "html" and kind in _LO_HTML:
         filt = _LO_HTML[kind]
@@ -63,10 +66,36 @@ def libreoffice(src: Path, target: str, out_dir: Path, kind: str | None = None) 
     finally:
         shutil.rmtree(profile, ignore_errors=True)
     produced = out_dir / f"{src.stem}.{target}"
+    if target == "csv":
+        produced = next(iter(_sheets(src, out_dir)), produced)
     if not produced.exists():
         detail = (proc.stderr or proc.stdout).strip()[-400:]
         raise RingConvertError(f"LibreOffice couldn't convert {src.name} to {target.upper()}: {detail}")
     return produced
+
+
+def _sheets(src: Path, out_dir: Path) -> list[Path]:
+    """The CSV files LibreOffice wrote for `src`, in sheet order."""
+    files = [p for p in out_dir.iterdir() if p.suffix == ".csv" and p.name.startswith(f"{src.stem}-")]
+    return sorted(files, key=lambda p: p.stat().st_mtime_ns)
+
+
+def _to_csv(src: Path) -> Result:
+    """`Name.csv`, or `Name Sheet.csv` for each sheet of a bigger workbook."""
+    result = Result()
+    with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
+        libreoffice(src, "csv", Path(tmp), "spreadsheet")
+        sheets = _sheets(src, Path(tmp))
+        for sheet in sheets:
+            suffix = f" {sheet.stem.removeprefix(src.stem + '-')}" if len(sheets) > 1 else ""
+            dst = output_path(src, "csv", suffix, result)
+            try:
+                _move_into(sheet, dst)
+            except BaseException:
+                discard(dst)
+                raise
+            result.outputs.append(dst)
+    return result
 
 
 def pandoc(src: Path, src_fmt: str, target: str, dst: Path) -> None:
@@ -100,6 +129,8 @@ def convert(src: Path, kind: str, src_fmt: str, target: str) -> Result:
         with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
             staged = libreoffice(src, "pdf", Path(tmp), kind)
             return pdfmod.to_images(staged, target, name_like=src)
+    if kind == "spreadsheet" and target == "csv":
+        return _to_csv(src)
 
     result = Result()
     dst = output_path(src, target, result=result)

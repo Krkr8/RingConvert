@@ -93,6 +93,7 @@ def test_compress_images(jpg, png_rgba):
     [out] = compress(detect(jpg)).outputs
     assert out.name == "Photo Compressed.jpg"
     assert not Image.open(out).getexif()
+    Image.effect_noise((300, 200), 60).convert("RGBA").save(png_rgba)
     [out] = compress(detect(png_rgba)).outputs
     assert Image.open(out).mode in ("P", "RGBA")
 
@@ -112,6 +113,86 @@ def test_docx_metadata_strip(docx_file):
 
     [out] = metadata.strip(detect(docx_file)).outputs
     assert docx.Document(out).core_properties.author == ""
+
+
+# ---------------------------------------------------------------- nothing lost silently
+
+
+@pytest.mark.parametrize("run, suffix", [
+    (lambda p: imageops.crop(p, (0, 0, 60, 40)), "Cropped"),
+    (lambda p: imageops.edit(p, imageops.EditParams(rotate=90)), "Edited"),
+    (lambda p: imageops.annotate(p, [{"type": "rect", "points": [[5, 5], [30, 30]]}]), "Annotated"),
+    (lambda p: imageops.redact(p, [(0, 0, 50, 80)]), "Redacted"),
+])
+def test_tools_keep_every_frame(gif_animated, run, suffix):
+    result = run(gif_animated)
+    [out] = result.outputs
+    assert out.name == f"Anim {suffix}.gif"
+    img = Image.open(out)
+    assert img.n_frames == 4 and not result.notes
+    if suffix == "Redacted":
+        for i in range(4):
+            img.seek(i)
+            assert max(img.convert("RGB").getpixel((20, 40))) < 10
+
+
+def test_add_background_says_only_one_frame_is_used(gif_animated):
+    result = imageops.add_background(gif_animated)
+    assert any("first frame" in n for n in result.notes)
+
+
+@pytest.fixture
+def tiff_pages(tmp_path):
+    pages = [Image.effect_noise((200, 100), 40).convert("RGB") for _ in range(3)]
+    path = tmp_path / "Fax.tiff"
+    pages[0].save(path, save_all=True, append_images=pages[1:])  # uncompressed
+    return path
+
+
+def test_editing_a_multi_page_tiff_says_only_one_page_is_kept(tiff_pages):
+    result = imageops.crop(tiff_pages, (0, 0, 50, 50))
+    assert Image.open(result.outputs[0]).n_frames == 1
+    assert any("page 1 of 3" in n for n in result.notes)
+
+
+def test_compress_keeps_tiff_pages(tmp_path):
+    pages = [Image.new("RGB", (200, 100), c) for c in ("red", "green", "blue")]
+    path = tmp_path / "Flat.tiff"
+    pages[0].save(path, save_all=True, append_images=pages[1:])
+    [out] = compress(detect(path)).outputs
+    assert Image.open(out).n_frames == 3
+
+
+def test_compress_never_keeps_a_bigger_file(tmp_path):
+    src = tmp_path / "Small.jpg"
+    Image.effect_noise((400, 300), 60).convert("RGB").save(src, quality=20)
+    result = compress(detect(src))
+    assert result.outputs == []
+    assert "Small.jpg" in result.notes[0]
+    assert [p.name for p in tmp_path.iterdir()] == ["Small.jpg"]
+
+
+def test_strip_bmp(tmp_path):
+    src = tmp_path / "Old.bmp"
+    Image.new("RGB", (20, 10), "#336699").save(src)
+    [out] = metadata.strip(detect(src)).outputs
+    assert out.name == "Old Clean.bmp"
+    assert Image.open(out).getpixel((5, 5)) == (0x33, 0x66, 0x99)
+
+
+@pytest.mark.parametrize("letters", ["مرحب", "日本語", "Helo"])
+def test_annotate_text_in_any_script(tmp_path, letters):
+    """Real letters: the empty boxes of a font without them would all look the same."""
+    src = tmp_path / "Blank.png"
+    Image.new("RGB", (120, 120), "white").save(src)
+    seen = set()
+    for letter in letters:
+        [out] = imageops.annotate(src, [{"type": "text", "points": [[10, 10]], "text": letter, "size": 60,
+                                        "color": "#000000"}]).outputs
+        img = Image.open(out).convert("L")
+        assert img.getextrema()[0] < 60
+        seen.add(img.tobytes())
+    assert len(seen) == len(letters)
 
 
 # ---------------------------------------------------------------- CLI

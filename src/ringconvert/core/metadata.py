@@ -96,6 +96,8 @@ def strip(info: FileInfo) -> Result:
             pdf.strip_metadata(src, dst)
         elif info.kind in ("video", "audio"):
             media.strip_metadata(src, dst)
+        elif info.format == "bmp":  # exiftool can't write it; re-encoding is lossless
+            _pillow_strip(info, dst)
         elif info.kind == "image" and backends.which("exiftool"):
             _exiftool_strip(src, dst)
         elif info.kind == "image":
@@ -128,11 +130,12 @@ def _exiftool_strip(src: Path, dst: Path) -> None:
 def _pillow_strip(info: FileInfo, dst: Path) -> None:
     from PIL import ImageOps
 
-    from .image import open_image, save_image
+    from .image import animation, open_image, save_image
 
     img = open_image(info.path)
-    if getattr(img, "n_frames", 1) > 1:
-        save_image(img, dst, info.format, quality=95, keep_metadata=False, all_frames=img)
+    moving = animation(img)
+    if moving:
+        save_image(img, dst, info.format, quality=95, keep_metadata=False, frames=moving)
     else:
         save_image(ImageOps.exif_transpose(img), dst, info.format, quality=95, keep_metadata=False)
 
