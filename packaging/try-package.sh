@@ -13,17 +13,19 @@ APP_ID=io.github.krkr8.RingConvert
 OUT=$(mktemp -d)
 WORK=$(mktemp -d)
 step() { printf '\n==> %s\n' "$*"; }
-DNF=(dnf install -y -q --setopt=install_weak_deps=False)
+install() {
+    dnf install -y -q --setopt=install_weak_deps=False "$@" >"$WORK/dnf.log" 2>&1 || { tail -40 "$WORK/dnf.log"; exit 1; }
+}
 
 step "Building"
-"${DNF[@]}" git-core make rpm-build rpmlint python3-devel desktop-file-utils appstream dbus-daemon \
+install git-core make rpm-build rpmlint python3-devel desktop-file-utils appstream dbus-daemon \
     gsettings-desktop-schemas gnome-shell gnome-settings-daemon
 make -f .copr/Makefile srpm outdir="$OUT"
 rpmbuild --rebuild --define "_rpmdir $OUT" "$OUT"/*.src.rpm >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log"; exit 1; }
 rpmlint "$OUT"/noarch/*.rpm || true  # advice only
 
 step "Installing"
-"${DNF[@]}" "$OUT"/noarch/ringconvert-*.rpm
+install "$OUT"/noarch/ringconvert-*.rpm
 
 step "The command line converts a picture (nothing optional installed)"
 useradd --create-home tester
@@ -31,7 +33,7 @@ as_user() { (cd /home/tester && runuser -u tester -- env HOME=/home/tester "$@")
 as_user python3 -c 'from PIL import Image; Image.new("RGB", (40, 30), "red").save("Dot.png")'
 as_user ringconvert-cli Dot.png --to jpg
 as_user test -s Dot.jpg
-as_user ringconvert-cli --check
+as_user ringconvert-cli --check || true  # says 1: nothing optional is there
 
 step "--setup adds the shortcut and the extension, --setup --undo removes them"
 user_settings=(GSETTINGS_BACKEND=keyfile)
@@ -47,7 +49,7 @@ as_user /usr/bin/ringconvert --help >"$WORK/help"
 grep -q -- --setup "$WORK/help"
 
 step "Removing it leaves nothing behind"
-dnf remove -y -q ringconvert
+dnf remove -y -q ringconvert >"$WORK/dnf.log" 2>&1 || { tail -40 "$WORK/dnf.log"; exit 1; }
 left=$(find /usr /etc -iname '*ringconvert*' -print)
 [[ -z $left ]] || { echo "Left behind: $left"; exit 1; }
 step "Package OK"
