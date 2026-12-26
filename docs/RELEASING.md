@@ -5,10 +5,12 @@ For maintainers. A release is a git tag `vX.Y.Z`, a GitHub release with the exte
 
 ## 1. Prepare
 
-1. Set the version in three places:
+1. Set the version in five places (`tests/test_package.py` checks all but the extension's):
    - `pyproject.toml` → `version`
    - `src/ringconvert/__init__.py` → `__version__`
    - `gnome-extension/ringconvert@krkr8.github.io/metadata.json` → `version-name`
+   - `packaging/ringconvert.spec` → `Version`, plus a `%changelog` entry
+   - `packaging/io.github.krkr8.RingConvert.metainfo.xml` → a new first `<release>` with the date
 2. Supporting a new GNOME release: add it to `shell-version` in `metadata.json` (stable releases
    only, e.g. `"52"`), then run the Shell tests on that GNOME version.
 3. Move the *Unreleased* notes in `CHANGELOG.md` under the new version and date.
@@ -41,7 +43,23 @@ gh release create vX.Y.Z dist/ringconvert@krkr8.github.io.shell-extension.zip \
     --title "RingConvert X.Y.Z" --notes-file <(release notes from CHANGELOG.md)
 ```
 
-## 4. Upload to extensions.gnome.org
+## 4. Fedora package (COPR)
+
+GitHub builds, installs and removes the package on every pull request
+(`packaging/try-package.sh`). To offer it with `dnf`, it needs a project on
+[COPR](https://copr.fedorainfracloud.org), which takes a Fedora account. Once:
+
+1. Create a project named `ringconvert` with the chroots `fedora-44-x86_64` and `fedora-45-x86_64`.
+   Add each new Fedora there.
+2. Packages → New package → source type *SCM*: clone URL
+   `https://github.com/Krkr8/RingConvert.git`, spec file `packaging/ringconvert.spec`, SRPM build
+   method *make srpm*.
+3. When the first build is done, put `sudo dnf copr enable <account>/ringconvert` and
+   `sudo dnf install ringconvert` in the README instead of the steps for building it.
+
+For every release: set the package's *Committish* to the tag `vX.Y.Z` and start a build.
+
+## 5. Upload to extensions.gnome.org
 
 1. Sign in at <https://extensions.gnome.org> (create an account the first time).
 2. Open <https://extensions.gnome.org/upload/>, choose the zip from `dist/`, accept the licence

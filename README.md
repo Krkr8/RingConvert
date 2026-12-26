@@ -17,9 +17,11 @@ Latest release: **[1.0.0](https://github.com/Krkr8/RingConvert/releases/tag/v1.0
 
 - **Convert ring:** only the formats that make sense for the file you're dragging:
   - images: PNG, JPG, WEBP, HEIC, AVIF, GIF, BMP and TIFF, plus PDF and DOCX
-  - PDF to DOCX, images or plain text
+  - PDF to DOCX, images or plain text, with text recognition (OCR) for scanned pages
   - office documents (Writer, Calc and Impress formats, DOCX/XLSX/PPTX) and Markdown/HTML/text
   - audio and video (MP4, MKV, WEBM, MOV, GIF, MP3, M4A, WAV, OGG, FLAC)
+  - files it opens but doesn't write: SVG, ICO, PSD, JPEG XL, camera RAW, EPUB, AVI, WMV, FLV, MPEG,
+    3GP, MTS, AAC, WMA and AIFF
 - **Tools ring:** Compress, Metadata, Edit, Annotate, Add Background, Crop, Redact, Join and Split.
   Some run at once; the others open a small editor window.
 - **Batches:** drag several files at once to convert them all, or to join them into one PDF.
@@ -41,7 +43,7 @@ Latest release: **[1.0.0](https://github.com/Krkr8/RingConvert/releases/tag/v1.0
   libraries.
 - The installer sets up everything else with `dnf` and `pip --user`:
   - GTK 4, libadwaita, PyGObject, Pillow, PyMuPDF and img2pdf
-  - LibreOffice, pandoc, ghostscript, exiftool, ffmpeg and avifenc
+  - LibreOffice, pandoc, ghostscript, exiftool, ffmpeg, avifenc, rsvg-convert, djxl and tesseract
   - nautilus-python, plus pdf2docx, python-docx and pillow-heif from PyPI
 
 ## Install
@@ -87,6 +89,25 @@ it, but PDF to DOCX, HEIC and images to DOCX need their Python libraries for the
 
 `./install.sh --user-only` reinstalls only the commands and the desktop parts, without dnf, pip or sudo. To use a
 different shortcut: `RINGCONVERT_SHORTCUT="<Super><Alt>r" ./install.sh --user-only`.
+
+### As a Fedora package
+
+There is a spec file for an RPM package. No repository offers the package yet, so you build it
+yourself in a clone (use this *instead of* `install.sh`; run `./uninstall.sh` first if you used that):
+
+```sh
+sudo dnf install git-core make rpm-build python3-devel desktop-file-utils appstream
+make -f .copr/Makefile srpm outdir=dist
+rpmbuild --rebuild --define "_rpmdir $PWD/dist" dist/ringconvert-*.src.rpm
+sudo dnf install dist/noarch/ringconvert-*.rpm
+ringconvert --setup      # adds the shortcut and switches the extension on, for you
+```
+
+Then log out and back in. A package can't bring the three libraries that Fedora doesn't have. For PDF
+to DOCX, images to DOCX and HEIC, add them with
+`python3 -m pip install --user pdf2docx python-docx pillow-heif`.
+
+To remove it: `ringconvert --setup --undo`, then `sudo dnf remove ringconvert`.
 
 ### The extension on extensions.gnome.org
 
@@ -165,7 +186,7 @@ and click it.
 
 | Tool | For | Does | Output |
 |---|---|---|---|
-| Compress | images, PDFs, audio (not WAV), video | Images re-encoded (JPG/WEBP quality ~75, PNG reduced to 256 colours, metadata dropped), PDFs through ghostscript, video at CRF 28, audio at about 128 kbit/s (FLAC stays lossless). No copy is made when it wouldn't be smaller | `Name Compressed.ext` |
+| Compress | images, PDFs, audio (not WAV or AIFF), video | Images re-encoded (JPG/WEBP quality ~75, PNG reduced to 256 colours, metadata dropped), PDFs through ghostscript, video at CRF 28, audio at about 128 kbit/s (FLAC stays lossless). No copy is made when it wouldn't be smaller | `Name Compressed.ext` |
 | Metadata | images, PDFs, audio, video, office files | Lists every tag (exiftool); **Strip all metadata** writes a clean copy (images, PDFs, audio, video and DOCX; photos keep their orientation and colour profile) | `Name Clean.ext` |
 | Edit | images | Rotate, flip, resize (with lock), brightness, contrast, saturation, live preview | `Name Edited.ext` |
 | Annotate | images, PDFs | Arrow, rectangle, highlighter, pen, text, colours, undo; real annotations in PDFs | `Name Annotated.ext` |
@@ -206,6 +227,7 @@ ringconvert --tools    # start on the tools ring
 ringconvert photo.jpg  # ring for that file: hover and click a format
 ringconvert --show     # toggle the ring (what the shortcut runs)
 ringconvert --settings # open the Settings window
+ringconvert --setup    # add the shortcut and the extension (after installing the Fedora package)
 ringconvert --quit     # stop the background service
 ```
 
@@ -226,8 +248,13 @@ ringconvert --quit     # stop the background service
 - Crop, Edit, Annotate and Redact work on every frame of an animated GIF, WEBP or PNG, but only on the
   first page of a multi-page TIFF. The notification says so.
 - The copies made from a locked PDF aren't locked. The notification says so.
-- PDF to DOCX keeps the text and layout as well as pdf2docx can; scanned PDFs have no text to
-  extract.
+- PDF to DOCX keeps the text and layout as well as pdf2docx can. A scanned PDF becomes plain
+  paragraphs without the layout.
+- Text recognition makes mistakes, so check the result. It knows English; for another language install
+  its package, e.g. `sudo dnf install tesseract-langpack-deu`. Each extra language makes it slower.
+- Camera RAW files aren't developed: RingConvert uses the JPEG the camera stored in the file.
+- Tools save SVG, ICO, PSD, JPEG XL and RAW files as PNG. Old video types are compressed to MP4, and
+  AAC and WMA to M4A.
 - The ring and the tool windows are black smoked glass in light and dark mode.
   `RINGCONVERT_THEME=warm` brings back the original cream-peach ring with orange hover (the tool
   windows stay smoked).

@@ -17,6 +17,11 @@ All notable changes to RingConvert. Versions follow [Semantic Versioning](https:
 - **Join** images and PDFs into one PDF, and **Split** a PDF into pages.
 - Locked PDFs: RingConvert asks for the password. It is kept in memory until the job ends, and never
   put on a command line.
+- More files to convert from: SVG, ICO, PSD, JPEG XL, camera RAW (the JPEG inside it), EPUB, AVI, WMV,
+  FLV, MPEG, 3GP, MTS, AAC, WMA and AIFF.
+- Text recognition (OCR) for scanned pages, in PDF to TXT and PDF to DOCX.
+- A spec file for a Fedora package, and `ringconvert --setup` to add the shortcut and switch the
+  extension on after installing it.
 - The ring works from the keyboard (arrow keys, Enter) and with a screen reader.
 
 ### Fixed
@@ -36,6 +41,9 @@ All notable changes to RingConvert. Versions follow [Semantic Versioning](https:
 - Compress never leaves a copy that isn't smaller than the original.
 
 ### Changed
+- MP4 files get H.264 video and AAC or MP3 sound. DivX video and AC-3 sound used to be copied as they
+  were, and many players can't open those.
+- A program you install because a message asked for it works at once, without restarting RingConvert.
 - `install.sh` writes the `ringconvert` commands itself and uses pip only for the libraries.
 - The tests run on GitHub for every pull request.
 

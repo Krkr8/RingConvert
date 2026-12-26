@@ -51,7 +51,9 @@ RINGCONVERT_SHELL_TESTS=1 python3 -m pytest -q tests/test_shell_extension.py
 ```
 
 - GitHub runs the first command on Fedora 44 and 45 for every pull request
-  (`.github/workflows/tests.yml`). The Shell extension tests aren't part of that, so run them yourself.
+  (`.github/workflows/tests.yml`), and builds, installs and removes the Fedora package. To do that here:
+  `podman run --rm --security-opt label=disable -v "$PWD:/src:ro" registry.fedoraproject.org/fedora:45 /src/packaging/try-package.sh`
+  (it packages the last commit, not uncommitted changes). The Shell extension tests aren't part of that, so run them yourself.
 - The Shell extension tests are sensitive to timing: run them on their own, not next to other tests.
 - Tests make their own sample files in temporary folders.
 - The Shell extension tests start a private, headless GNOME Shell with its own D-Bus, settings
