@@ -76,7 +76,7 @@ def test_single_image(jpg):
     assert "JPG" not in labels
     tools_label, _, tools = children[-1]
     assert tools_label == "Tools"
-    assert [t[0] for t in tools] == [ext.TOOL_LABELS[t] for t in ALL_TOOLS]
+    assert [t[0] for t in tools] == [ext.TOOL_LABELS[t] for t in ALL_TOOLS if t not in ("join", "split")]
     assert all(sensitive for _, sensitive, _ in tools)
 
 
@@ -86,7 +86,7 @@ def test_batch_has_common_formats_and_no_single_file_tools(jpg, png_rgba):
     assert formats == common_targets([detect(jpg), detect(png_rgba)])
     assert "jpg" not in formats and "png" not in formats
     assert dict(tools) == {"compress": True, "metadata": True, "edit": False, "annotate": False,
-                           "add_bg": True, "crop": False, "redact": False}
+                           "add_bg": True, "crop": False, "redact": False, "join": True}
 
 
 def test_uses_the_mime_type_from_files_without_reading(tmp_path):

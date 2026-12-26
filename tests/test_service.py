@@ -4,6 +4,7 @@ app ID (so a running RingConvert isn't touched). Needs a session bus and a
 display; skips otherwise."""
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -108,7 +109,7 @@ def test_show_option_toggles(service):
 
 def test_actions_and_quit(service):
     reply = service.call("List", interface="org.gtk.Actions", signature=None)
-    assert {"show-in-files", "quit"} <= set(reply.unpack()[0])
+    assert {"show-in-files", "quit", "settings", "cancel-job"} <= set(reply.unpack()[0])
     service.launch("--quit")
     service.proc.wait(timeout=5)
     assert service.proc.returncode == 0
@@ -121,3 +122,38 @@ def test_dbus_activation_stays_resident_and_activates(service):
     assert service.proc.poll() is None
     service.call("Activate", {}, interface="org.freedesktop.Application", signature="(a{sv})")
     service.wait_log("present_ring")
+
+
+def test_cancel_a_job_without_a_ring(service, tmp_path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    src = tmp_path / "Long.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:d=90:r=30",
+                    "-c:v", "mpeg4", "-q:v", "9", str(src)], check=True)
+    service.call("Convert", [Gio.File.new_for_path(str(src)).get_uri()], "webm", signature="(ass)")
+    deadline = time.monotonic() + 5
+    while not src.with_suffix(".webm").exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    service.call("Activate", "cancel-job", [GLib.Variant("i", 1)], {}, interface="org.gtk.Actions",
+                 signature="(sava{sv})")
+    service.wait_log("cancel job 1")
+    while src.with_suffix(".webm").exists():
+        assert time.monotonic() < deadline, "the unfinished file is still there"
+        time.sleep(0.05)
+
+
+def test_quitting_removes_the_unfinished_file(service, tmp_path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    src = tmp_path / "Long.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:d=90:r=30",
+                    "-c:v", "mpeg4", "-q:v", "9", str(src)], check=True)
+    service.call("Convert", [Gio.File.new_for_path(str(src)).get_uri()], "webm", signature="(ass)")
+    deadline = time.monotonic() + 5
+    while not src.with_suffix(".webm").exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    service.launch("--quit")
+    service.proc.wait(timeout=8)
+    assert not src.with_suffix(".webm").exists()

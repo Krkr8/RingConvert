@@ -612,6 +612,29 @@ def _icon_redact(cr) -> None:
     cr.stroke()
 
 
+def _icon_join(cr) -> None:
+    # Two lines that meet in one, with an arrow head.
+    for y in (5, 19):
+        cr.move_to(3, y)
+        cr.curve_to(9, y, 8, 12, 14, 12)
+    cr.line_to(21, 12)
+    cr.move_to(17, 8)
+    cr.line_to(21, 12)
+    cr.line_to(17, 16)
+    cr.stroke()
+
+
+def _icon_split(cr) -> None:
+    # One line that parts in two, each with an arrow head.
+    for y in (5, 19):
+        cr.move_to(3, 12)
+        cr.curve_to(11, 12, 9, y, 20, y)
+        cr.move_to(17, y - 3)
+        cr.line_to(20.5, y)
+        cr.line_to(17, y + 3)
+    cr.stroke()
+
+
 ICONS = {
     "compress": _icon_compress,
     "metadata": _icon_metadata,
@@ -620,6 +643,8 @@ ICONS = {
     "add_bg": _icon_add_bg,
     "crop": _icon_crop,
     "redact": _icon_redact,
+    "join": _icon_join,
+    "split": _icon_split,
 }
 
 
@@ -697,7 +722,8 @@ class RingWidget(Gtk.DrawingArea):
     positions; it reports nothing itself apart from hit-testing."""
 
     def __init__(self, painter: RingPainter | None = None):
-        super().__init__()
+        super().__init__(accessible_role=Gtk.AccessibleRole.GROUP, focusable=True)
+        self.description = ""
         self.painter = painter or RingPainter()
         size = self.painter.geo.size
         self.set_content_width(size)
@@ -735,6 +761,15 @@ class RingWidget(Gtk.DrawingArea):
         if text != self.state.readout:
             self.state.readout = text
             self.queue_draw()
+
+    def describe(self, text: str) -> None:
+        """What a screen reader says about the ring; spoken when it changes."""
+        if text == self.description:
+            return
+        self.description = text
+        self.update_property([Gtk.AccessibleProperty.LABEL], [text])
+        if self.get_mapped():
+            self.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
     def set_progress(self, progress: float | None) -> None:
         self.state.progress = progress

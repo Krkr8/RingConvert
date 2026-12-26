@@ -10,6 +10,15 @@ All notable changes to RingConvert. Versions follow [Semantic Versioning](https:
   a box, bookmarks, attached files and alternative texts are removed as well. **If you redacted a
   PDF form or a rotated page with 1.0.0 or older, check that copy and redact the original again.**
 
+### Added
+- **Cancel:** a job without a visible ring shows a notification with a Cancel button.
+- **Settings** window: image, video and PDF page quality, and a folder for results. The command line
+  has `--quality`, `--dpi`, `--video-quality` and `--output-dir`.
+- **Join** images and PDFs into one PDF, and **Split** a PDF into pages.
+- Locked PDFs: RingConvert asks for the password. It is kept in memory until the job ends, and never
+  put on a command line.
+- The ring works from the keyboard (arrow keys, Enter) and with a screen reader.
+
 ### Fixed
 - RingConvert starts at login on GNOME 51, which ignored the old autostart entry.
 - RingConvert keeps working after a Fedora upgrade brings a new Python. If it can't start, or

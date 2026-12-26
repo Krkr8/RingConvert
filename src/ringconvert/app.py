@@ -7,6 +7,7 @@
     ringconvert --stay     keep the ring open after each drop (handy for testing)
     ringconvert --show     toggle the ring (what the keyboard shortcut runs)
     ringconvert --service  stay resident in the background without a window (autostart)
+    ringconvert --settings open the Settings window
     ringconvert --quit     stop the running instance
 
 Single instance: later launches hand their options and files to the running
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import sys
 from importlib import resources
+from pathlib import Path
 
 import gi
 
@@ -27,10 +29,15 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import APP_ID  # noqa: E402
+from .core import pdf  # noqa: E402
+from .core.detect import detect  # noqa: E402
 from .dbus import RingService, show_in_files  # noqa: E402
 from .debug import debug  # noqa: E402
-from .jobs import Job, build_notification  # noqa: E402
-from .ring_window import DIALOG_TOOLS, DIRECT_TOOLS, SINGLE_FILE_TOOLS, RingWindow  # noqa: E402
+from .jobs import Job, build_notification, running_notification  # noqa: E402
+from .ring_window import DIALOG_TOOLS, DIRECT_TOOLS, SINGLE_FILE_TOOLS, TOGETHER_TOOLS, RingWindow  # noqa: E402
+
+# A job this long without a visible ring gets a notification with Cancel.
+ANNOUNCE_MS = 1500
 
 
 class RingConvertApp(Adw.Application):
@@ -45,6 +52,8 @@ class RingConvertApp(Adw.Application):
         self.mode = "convert"
         self.resident = False
         self._job_count = 0
+        self._jobs: dict[int, Job] = {}  # running
+        self._settings = None  # the Settings window while it is open
         self._service = RingService(self)
         self.add_main_option("stay", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Keep the ring open after each drop", None)
@@ -54,6 +63,8 @@ class RingConvertApp(Adw.Application):
                              "Show the ring, or hide it if it is showing", None)
         self.add_main_option("service", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Run in the background without showing the ring", None)
+        self.add_main_option("settings", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+                             "Open the Settings window", None)
         self.add_main_option("quit", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Stop the running instance", None)
 
@@ -66,6 +77,9 @@ class RingConvertApp(Adw.Application):
         if options.contains("service"):
             debug("command line: service")
             self.become_resident()
+            return 0
+        if options.contains("settings"):
+            self.show_settings()
             return 0
         if options.contains("stay"):
             self.stay = True
@@ -100,6 +114,12 @@ class RingConvertApp(Adw.Application):
         quit_action = Gio.SimpleAction.new("quit", None)
         quit_action.connect("activate", lambda *_: self.quit())
         self.add_action(quit_action)
+        settings_action = Gio.SimpleAction.new("settings", None)
+        settings_action.connect("activate", lambda *_: self.show_settings())
+        self.add_action(settings_action)
+        cancel_action = Gio.SimpleAction.new("cancel-job", GLib.VariantType.new("i"))
+        cancel_action.connect("activate", lambda _a, job_id: self.cancel_job(job_id.unpack()))
+        self.add_action(cancel_action)
 
         # Started by D-Bus (a Show call, a notification button) rather than a
         # command line: stay up like the autostarted service.
@@ -115,6 +135,14 @@ class RingConvertApp(Adw.Application):
     def do_dbus_unregister(self, connection: Gio.DBusConnection, object_path: str) -> None:
         self._service.unregister()
         Adw.Application.do_dbus_unregister(self, connection, object_path)
+
+    def do_shutdown(self) -> None:
+        # Don't leave half-written files or a stray ffmpeg behind.
+        for job in list(self._jobs.values()):
+            job.cancel()
+        for job in list(self._jobs.values()):
+            job.wait(3)
+        Adw.Application.do_shutdown(self)
 
     def do_activate(self) -> None:
         self.show_ring()
@@ -155,6 +183,8 @@ class RingConvertApp(Adw.Application):
         # it would make a window outside the app: forget it, build a new one.
         if self.window is window:
             self.window = None
+        if self._settings is window:
+            self._settings = None
         Adw.Application.do_window_removed(self, window)
 
     # ------------------------------------------------------------ jobs
@@ -163,7 +193,28 @@ class RingConvertApp(Adw.Application):
         """Show the dialog for a tools-ring segment."""
         from .dialogs import open_dialog
 
-        open_dialog(self, tool, paths)
+        self._with_passwords(paths, lambda: open_dialog(self, tool, paths))
+
+    def show_settings(self) -> None:
+        from .dialogs.settings import SettingsDialog
+
+        if self._settings is None:
+            self._settings = SettingsDialog(self)
+        self._settings.present()
+
+    def _first_locked(self, paths) -> Path | None:
+        return next((Path(p) for p in paths if detect(p).kind == "pdf" and pdf.locked(Path(p))), None)
+
+    def _with_passwords(self, paths, then) -> None:
+        """Run `then` once every locked PDF in `paths` has its password; never
+        if the user closes the password window."""
+        from .dialogs import password
+
+        path = self._first_locked(paths)
+        if path is None:
+            then()
+        else:
+            password.PasswordDialog(self, path, lambda: self._with_passwords(paths, then)).present()
 
     def convert_files(self, paths, target: str) -> None:
         """D-Bus Convert (the Files menu): convert without showing the ring."""
@@ -174,6 +225,8 @@ class RingConvertApp(Adw.Application):
         paths = list(paths)
         if tool in SINGLE_FILE_TOOLS and len(paths) > 1:
             raise ValueError(f"{tool} works on one file at a time")
+        if tool in TOGETHER_TOOLS and len(paths) < 2:
+            raise ValueError(f"{tool} needs at least two files")
         if tool in DIRECT_TOOLS:
             self.start_job(paths, tool, None, DIRECT_TOOLS[tool])
         elif tool in DIALOG_TOOLS:
@@ -186,6 +239,29 @@ class RingConvertApp(Adw.Application):
         self.start_job(paths, tool, None, work)
 
     def start_job(self, paths, target: str, window: RingWindow | None, work=None) -> None:
+        if window is not None and self._first_locked(paths) is not None:
+            # The password window replaces the ring; the job then runs without it.
+            window.job_finished()
+            window = None
+        self._with_passwords(paths, lambda: self._run_job(paths, target, window, work))
+
+    def cancel_job(self, job_id: int) -> None:
+        job = self._jobs.get(job_id)
+        if job is not None:
+            debug("cancel job %d", job_id)
+            job.cancel()
+
+    def announce_jobs(self, only: int | None = None) -> bool:
+        """Notify, with a Cancel button, about running jobs no ring shows."""
+        if not self.ring_shown():
+            for job_id, job in self._jobs.items():
+                if only in (None, job_id) and not job.cancelled:
+                    self.send_notification(f"job-{job_id}", running_notification(job, job_id))
+        return GLib.SOURCE_REMOVE
+
+    def _run_job(self, paths, target: str, window: RingWindow | None, work=None) -> None:
+        self._job_count += 1
+        job_id = self._job_count
         self.hold()  # keep running until the job reports, even if the ring closes
 
         def progress(fraction: float) -> bool:
@@ -194,8 +270,9 @@ class RingConvertApp(Adw.Application):
             return GLib.SOURCE_REMOVE
 
         def done(job: Job, result, failures) -> bool:
-            self._job_count += 1
-            self.send_notification(f"job-{self._job_count}", build_notification(job, result, failures))
+            del self._jobs[job_id]
+            pdf.forget(paths)
+            self.send_notification(f"job-{job_id}", build_notification(job, result, failures))
             for out in result.outputs:
                 print(f"→ {out}", flush=True)
             for path, exc in failures:
@@ -205,7 +282,9 @@ class RingConvertApp(Adw.Application):
             self.release()
             return GLib.SOURCE_REMOVE
 
-        Job(paths, target, progress, done, work).start()
+        job = self._jobs[job_id] = Job(paths, target, progress, done, work, target in TOGETHER_TOOLS)
+        job.start()
+        GLib.timeout_add(ANNOUNCE_MS, self.announce_jobs, job_id)
 
 
 def main(argv: list[str] | None = None) -> int:

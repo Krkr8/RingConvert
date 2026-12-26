@@ -88,10 +88,10 @@ def test_default_palette_is_smoke(monkeypatch):
 
 
 def test_tool_icons_render(tmp_path):
-    keys = ["compress", "metadata", "edit", "annotate", "add_bg", "crop", "redact"]
+    keys = ["compress", "metadata", "edit", "annotate", "add_bg", "crop", "redact", "join", "split"]
     assert set(keys) <= set(ring_widget.ICONS)
     segs = [Segment(k, k.upper(), icon=k) for k in keys]
-    state = RingState(segments=segs, hover=[0, 0, 0, 0, 0, 1, 0], readout="CROP")
+    state = RingState(segments=segs, hover=[0, 0, 0, 0, 0, 1, 0, 0, 0], readout="CROP")
     ring_widget.render_png(str(tmp_path / "tools.png"), state)
 
 
@@ -130,3 +130,70 @@ def test_window_title_names_the_mode():
     assert win.get_title() == "RingConvert Tools"
     win.toggle_mode()
     assert win.get_title() == "RingConvert"
+
+
+# ---------------------------------------------------------------- keyboard and screen readers
+
+
+@pytest.fixture
+def ring(jpg):
+    ring_window = pytest.importorskip("ringconvert.ring_window")
+    Gio = pytest.importorskip("gi.repository.Gio")
+    win = ring_window.RingWindow(_app_or_skip())
+    win.set_files([Gio.File.new_for_path(str(jpg))])
+    return win
+
+
+def press(win, *names, state=0):
+    from gi.repository import Gdk
+
+    for name in names:
+        assert win._on_key(None, getattr(Gdk, f"KEY_{name}"), 0, Gdk.ModifierType(state))
+
+
+def test_arrow_keys_go_round_the_ring(ring):
+    press(ring, "Right")
+    assert ring.ring.hovered == 0 and ring.ring.state.readout == "PNG"
+    press(ring, "Down", "Tab")
+    assert ring.ring.hovered == 2
+    press(ring, "Left", "Up", "Left")
+    assert ring.ring.hovered == len(ring.items) - 1  # past the top
+
+
+def test_arrow_keys_skip_dimmed_tools(jpg, png_rgba):
+    ring_window = pytest.importorskip("ringconvert.ring_window")
+    from gi.repository import Gio
+
+    win = ring_window.RingWindow(_app_or_skip(), mode="tools")
+    win.set_files([Gio.File.new_for_path(str(p)) for p in (jpg, png_rgba)])
+    seen = []
+    for _ in range(5):
+        press(win, "Right")
+        seen.append(win.items[win.ring.hovered])
+    assert seen == ["compress", "metadata", "add_bg", "join", "compress"]
+
+
+def test_enter_starts_the_highlighted_segment(ring, monkeypatch):
+    started = []
+    monkeypatch.setattr(ring, "_start", started.append)
+    press(ring, "Return")
+    assert started == []  # nothing highlighted yet
+    press(ring, "Right", "Right", "Return")
+    assert started == [1]
+
+
+def test_enter_without_files_asks_for_them(monkeypatch):
+    ring_window = pytest.importorskip("ringconvert.ring_window")
+    win = ring_window.RingWindow(_app_or_skip())
+    asked = []
+    monkeypatch.setattr(win, "_choose_files", lambda: asked.append(True))
+    press(win, "Return")
+    assert asked == [True]
+
+
+def test_ring_describes_itself(ring):
+    assert ring.ring.description == "Convert to. Photo.jpg. Use the arrow keys, then Enter"
+    press(ring, "Right")
+    assert ring.ring.description == "PNG, 1 of 9"
+    ring.toggle_mode()
+    assert ring.ring.description.startswith("Tools. Photo.jpg")

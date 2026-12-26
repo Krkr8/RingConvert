@@ -13,7 +13,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from .core import compress  # noqa: E402
+from .core import compress, pdf  # noqa: E402
 from .core.detect import ALL_TOOLS, FileInfo, common_targets, common_tools, detect, label  # noqa: E402
 from .core.naming import Result  # noqa: E402
 from .debug import debug  # noqa: E402
@@ -31,11 +31,13 @@ def _compress(path: Path, progress) -> Result:
 
 
 # Tools that run straight from the ring like a conversion (no dialog).
-DIRECT_TOOLS = {"compress": _compress}
+DIRECT_TOOLS = {"compress": _compress, "join": pdf.join, "split": pdf.split}
+# Tools that make one result out of all the files.
+TOGETHER_TOOLS = {"join"}
 # Tools that open a dialog (dialogs.DIALOGS); anything else is shown dimmed.
 DIALOG_TOOLS = set(DIALOGS)
 # Tools whose dialog edits one file at a time.
-SINGLE_FILE_TOOLS = {"crop", "edit", "annotate", "redact"}
+SINGLE_FILE_TOOLS = {"crop", "edit", "annotate", "redact", "split"}
 
 
 def tool_segments(tools: list[str], count: int) -> list[Segment]:
@@ -218,6 +220,18 @@ class RingWindow(Gtk.Window):
             self.ring.set_readout(label(self.items[hovered]))
         else:
             self.ring.set_readout(self.status or self.size_text)
+        self.ring.describe(self._spoken())
+
+    def _spoken(self) -> str:
+        """The ring's state in words, for screen readers."""
+        name = "Tools" if self.mode == "tools" else "Convert to"
+        hovered = self.ring.hovered
+        if hovered is not None and hovered < len(self.items):
+            return f"{label(self.items[hovered])}, {hovered + 1} of {len(self.items)}"
+        if not self.files_given:
+            return f"{name}. Press Enter to choose files"
+        files = f"{len(self.paths)} files" if len(self.paths) != 1 else self.paths[0].name
+        return f"{name}. {files}. {self.status or 'Use the arrow keys, then Enter'}"
 
     def _hover_at(self, x, y) -> None:
         if self.busy:
@@ -270,7 +284,7 @@ class RingWindow(Gtk.Window):
         elif not self.ring.geo.in_disc(x, y) or index is None:
             self.dismiss()
 
-    def _on_key(self, _ctrl, keyval, _code, _state) -> bool:
+    def _on_key(self, _ctrl, keyval, _code, state) -> bool:
         debug("key %s", Gdk.keyval_name(keyval))
         if keyval == Gdk.KEY_Escape:
             self.dismiss()
@@ -278,7 +292,53 @@ class RingWindow(Gtk.Window):
         if keyval in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R):
             self.toggle_mode()
             return True
+        if keyval == Gdk.KEY_comma and state & Gdk.ModifierType.CONTROL_MASK:
+            self.app.show_settings()
+            return True
+        if keyval in (Gdk.KEY_Right, Gdk.KEY_Down, Gdk.KEY_Tab):
+            self._step(1)
+            return True
+        if keyval in (Gdk.KEY_Left, Gdk.KEY_Up):
+            self._step(-1)
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            self._activate()
+            return True
         return False
+
+    def _step(self, direction: int) -> None:
+        """Move the highlight clockwise (1) or back (-1), past dimmed segments."""
+        usable = [i for i in range(len(self.items)) if self._usable(i)]
+        if self.busy or not usable:
+            return
+        now = self.ring.hovered
+        if now not in usable:
+            index = usable[0] if direction > 0 else usable[-1]
+        else:
+            index = usable[(usable.index(now) + direction) % len(usable)]
+        self.ring.set_hovered(index)
+        self._update_readout()
+
+    def _activate(self) -> None:
+        """Enter: use the highlighted segment, or choose files if there are none."""
+        if self.busy:
+            return
+        if not self.paths:
+            self._choose_files()
+        elif self._usable(self.ring.hovered):
+            self._start(self.ring.hovered)
+
+    def _choose_files(self) -> None:
+        dialog = Gtk.FileDialog(title="Choose Files", modal=True)
+
+        def done(dlg, result) -> None:
+            try:
+                files = dlg.open_multiple_finish(result)
+            except GLib.Error:
+                return  # closed without choosing
+            self.set_files([files.get_item(i) for i in range(files.get_n_items())])
+
+        dialog.open_multiple(self, None, done)
 
     # ------------------------------------------------------------ jobs
 
@@ -342,8 +402,10 @@ class RingWindow(Gtk.Window):
     def _after_dismiss(self) -> bool:
         debug("after dismiss: busy=%s stay=%s", self.busy, self.stay)
         if self.busy:
-            # Escape during a long job: hide; the notification reports the end.
+            # Escape during a long job: hide. A notification offers Cancel, and
+            # reports the end.
             self.set_visible(False)
+            self.app.announce_jobs()
         elif self.stay:
             self.set_files([])
             self.ring.set_hovered(None)

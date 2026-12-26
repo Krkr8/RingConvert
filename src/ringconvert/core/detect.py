@@ -84,11 +84,13 @@ _MENUS = {
 _NO_OUTPUT = {"doc", "xls", "ppt"}
 
 # Tools ring, clockwise from the top.
-ALL_TOOLS = ["compress", "metadata", "edit", "annotate", "add_bg", "crop", "redact"]
+ALL_TOOLS = ["compress", "metadata", "edit", "annotate", "add_bg", "crop", "redact", "join", "split"]
+# Joined into one PDF; offered once there are two files.
+_JOINABLE = {"image", "pdf"}
 
 _TOOLS = {
-    "image": ALL_TOOLS,
-    "pdf": ["compress", "metadata", "annotate", "redact"],
+    "image": ["compress", "metadata", "edit", "annotate", "add_bg", "crop", "redact"],
+    "pdf": ["compress", "metadata", "annotate", "redact", "split"],
     "video": ["compress", "metadata"],
     "audio": ["compress", "metadata"],
     "document": ["metadata"],
@@ -177,7 +179,10 @@ def common_targets(infos: list[FileInfo]) -> list[str]:
 
 
 def common_tools(infos: list[FileInfo]) -> list[str]:
-    return _common([tools(i) for i in infos])
+    items = _common([tools(i) for i in infos])
+    if len(infos) > 1 and all(i.kind in _JOINABLE for i in infos):
+        items.append("join")
+    return sorted(items, key=ALL_TOOLS.index)
 
 
 def label(item: str) -> str:

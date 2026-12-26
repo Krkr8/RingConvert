@@ -18,5 +18,16 @@ class BackendMissing(RingConvertError):
         super().__init__(msg)
 
 
+class Cancelled(RingConvertError):
+    """The user cancelled the job."""
+
+    def __init__(self):
+        super().__init__("Cancelled")
+
+
+class PasswordNeeded(RingConvertError):
+    """A PDF needs a password that hasn't been given (see pdf.unlock)."""
+
+
 class Unsupported(RingConvertError):
     """The requested conversion or tool does not apply to this file type."""

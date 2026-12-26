@@ -31,11 +31,11 @@ except ImportError:  # Files' Python may not see the user's site-packages: use t
 APP_ID = os.environ.get("RINGCONVERT_APP_ID", "io.github.krkr8.RingConvert")
 OBJECT_PATH = "/" + APP_ID.replace(".", "/")
 # Mirrors ring_window: dialogs that edit one file at a time.
-SINGLE_FILE_TOOLS = {"crop", "edit", "annotate", "redact"}
+SINGLE_FILE_TOOLS = {"crop", "edit", "annotate", "redact", "split"}
 # "…" marks the ones that open a dialog.
 TOOL_LABELS = {"compress": "Compress", "metadata": "Metadata…", "edit": "Edit…",
                "annotate": "Annotate…", "add_bg": "Add Background…", "crop": "Crop…",
-               "redact": "Redact…"}
+               "redact": "Redact…", "join": "Join into One PDF", "split": "Split into Pages"}
 # Menus are built on every right-click: never inspect a huge selection.
 MAX_FILES = 200
 # The first call may start the app (a Python start-up).

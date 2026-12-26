@@ -3,12 +3,11 @@
 
 from __future__ import annotations
 
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import backends
+from . import backends, procs, settings
 from .errors import BackendMissing, RingConvertError
 from .naming import Result, discard, output_path
 
@@ -50,7 +49,7 @@ def _avif_via_cli(src: Path, dst: Path, decode: bool) -> None:
         cmd.append(str(dst))
     else:
         raise BackendMissing("avifenc", backends.HINTS["avifenc"])
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = procs.run(cmd)
     if proc.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
         raise RingConvertError(f"AVIF conversion failed: {proc.stderr.strip()[-300:]}")
 
@@ -204,39 +203,44 @@ def convert(src: Path, fmt: str) -> Result:
     if moving and fmt not in ANIMATED:
         result.notes.append(ONE_FRAME_NOTE)
     stills = pages(img)
-    for i, page in enumerate(stills):
-        suffix = f" {i + 1}" if len(stills) > 1 else ""
-        dst = output_path(src, fmt, suffix, result)
-        try:
-            save_image(_upright(page), dst, fmt, frames=moving)
-        except BaseException:
-            discard(dst)
-            raise
-        result.outputs.append(dst)
+    try:
+        for i, page in enumerate(stills):
+            procs.check()
+            suffix = f" {i + 1}" if len(stills) > 1 else ""
+            result.outputs.append(output_path(src, fmt, suffix, result))
+            save_image(_upright(page), result.outputs[-1], fmt, frames=moving,
+                       quality=settings.load().image_quality)
+    except BaseException:
+        discard(*result.outputs)
+        raise
     return result
 
 
+def pdf_bytes(src: Path) -> bytes:
+    """`src` as a PDF, losslessly with img2pdf where the format allows."""
+    img2pdf = backends.require_module("img2pdf")
+    img = open_image(src)
+    source = src
+    with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
+        # img2pdf embeds JPEG/PNG/TIFF bytes as-is, but rejects alpha and
+        # formats it can't parse; re-encode those as lossless PNG first.
+        needs_png = (
+            src.suffix.lower() not in (".jpg", ".jpeg", ".png", ".tif", ".tiff")
+            or "A" in img.getbands()
+            or "transparency" in img.info
+            or img.mode not in ("RGB", "L", "1", "P", "CMYK")
+        )
+        if needs_png:
+            source = Path(tmp) / "page.png"
+            _flatten(_upright(img)).save(source, "PNG")
+        return img2pdf.convert(str(source), rotation=img2pdf.Rotation.ifvalid)
+
+
 def to_pdf(src: Path) -> Result:
-    """Image -> PDF, losslessly with img2pdf where the format allows."""
     result = Result()
     dst = output_path(src, "pdf", result=result)
     try:
-        with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp:
-            img2pdf = backends.require_module("img2pdf")
-            img = open_image(src)
-            source = src
-            # img2pdf embeds JPEG/PNG/TIFF bytes as-is, but rejects alpha and
-            # formats it can't parse; re-encode those as lossless PNG first.
-            needs_png = (
-                src.suffix.lower() not in (".jpg", ".jpeg", ".png", ".tif", ".tiff")
-                or "A" in img.getbands()
-                or "transparency" in img.info
-                or img.mode not in ("RGB", "L", "1", "P", "CMYK")
-            )
-            if needs_png:
-                source = Path(tmp) / "page.png"
-                _flatten(_upright(img)).save(source, "PNG")
-            dst.write_bytes(img2pdf.convert(str(source), rotation=img2pdf.Rotation.ifvalid))
+        dst.write_bytes(pdf_bytes(src))
     except BaseException:
         discard(dst)
         raise

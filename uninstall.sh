@@ -155,6 +155,7 @@ fi
 
 say "Done."
 cat <<'EOF'
+    - Your RingConvert settings stay in ~/.config/ringconvert; delete that folder if you like.
     - Restart Files (nautilus -q) so its menu forgets the RingConvert entry.
     - The Shell extension is already off. If the Extensions app still lists it, it's gone after
       your next login.

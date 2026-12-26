@@ -62,7 +62,7 @@ Use a folder with a test picture in it, e.g. copy one into `~/Pictures/rc-test/`
 6. Hold **Shift** first, then start dragging.
    Expected: no ring. Shift only counts when it's pressed during the drag.
 7. Drag two pictures together, press **Shift** twice to get the tools ring.
-   Expected: CROP, EDIT, ANNOTATE and REDACT are greyed out.
+   Expected: CROP, EDIT, ANNOTATE and REDACT are greyed out, and there is a JOIN segment.
 
 ## 3. Keyboard shortcut
 
@@ -72,6 +72,22 @@ Use a folder with a test picture in it, e.g. copy one into `~/Pictures/rc-test/`
    Expected: the ring closes. Repeat steps 1 and 2 two more times: it must work every time.
 3. Press **Super+Shift+C**, then drag the picture from Files onto **WEBP**.
    Expected: a `.webp` next to the picture.
+
+4. Press **Super+Shift+C**, then **Enter**.
+   Expected: a window to choose files. Choose the picture.
+5. Press the **right arrow** a few times, then **Enter**.
+   Expected: the highlight moves round the ring, then the picture is converted to that format.
+
+### Cancel, Settings and locked PDFs
+
+1. Right-click a video that is at least a few minutes long, then **Convert with RingConvert → WEBM**.
+   Expected: after about two seconds, a notification with a **Cancel** button.
+2. Press **Cancel** in that notification.
+   Expected: "Cancelled", and no unfinished `.webm` next to the video.
+3. Press **Super+Shift+C**, then **Ctrl+,** (comma).
+   Expected: the Settings window. Close it with the round ×, then press **Esc** to close the ring.
+4. Right-click a PDF that needs a password, then **Convert with RingConvert → PNG**.
+   Expected: a window that asks for the password. After the right one, the pages are saved.
 
 ## 4. Files right-click menu
 

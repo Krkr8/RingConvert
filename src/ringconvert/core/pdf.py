@@ -3,19 +3,27 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
+import json
+import os
+import sys
+import tempfile
 from pathlib import Path
 from typing import Callable
 
-from . import backends
+from . import backends, procs, settings
 from . import text as textmod
-from .errors import RingConvertError
-from .image import save_image
+from .detect import detect
+from .errors import BackendMissing, PasswordNeeded, RingConvertError
+from .image import pdf_bytes, save_image
 from .naming import Result, discard, output_dir, output_path, unique_path
 
 Progress = Callable[[float], None] | None
 
-DPI = 200
+# Passwords given for locked files, in this process's memory only.
+_passwords: dict[Path, str] = {}
+UNLOCKED_NOTE = "The new file isn't password protected"
 
 
 def _open(src: Path):
@@ -24,9 +32,60 @@ def _open(src: Path):
         doc = pymupdf.open(src)
     except Exception as exc:
         raise RingConvertError(f"Can't open {src.name}: {exc}") from exc
-    if doc.needs_pass:
-        raise RingConvertError(f"{src.name} is password protected")
+    if doc.needs_pass and not doc.authenticate(_passwords.get(src.resolve(), "")):
+        doc.close()
+        raise PasswordNeeded(f"{src.name} is password protected")
     return doc
+
+
+def locked(src: Path) -> bool:
+    """Whether `src` needs a password that hasn't been given yet."""
+    try:
+        _open(src).close()
+    except PasswordNeeded:
+        return True
+    except RingConvertError:
+        pass  # not a PDF, unreadable, …: the job itself reports that
+    return False
+
+
+def unlock(src: Path, password: str) -> bool:
+    """Remember `password` for `src` if it is the right one."""
+    key = src.resolve()
+    _passwords[key] = password
+    if locked(src):
+        del _passwords[key]
+        return False
+    return True
+
+
+def unlocked(src: Path) -> bool:
+    return src.resolve() in _passwords
+
+
+def forget(paths) -> None:
+    """Drop the passwords of `paths`."""
+    for src in paths:
+        _passwords.pop(Path(src).resolve(), None)
+
+
+def _note_unlocked(src: Path, result: Result) -> None:
+    if unlocked(src) and UNLOCKED_NOTE not in result.notes:
+        result.notes.append(UNLOCKED_NOTE)
+
+
+@contextlib.contextmanager
+def plain_copy(src: Path, result: Result):
+    """`src` itself, or a private unlocked copy for programs that would need
+    the password on their command line, where everyone could read it."""
+    if not unlocked(src):
+        yield src
+        return
+    _note_unlocked(src, result)
+    with tempfile.TemporaryDirectory(prefix="ringconvert-") as tmp, _open(src) as doc:
+        copy = Path(tmp) / "unlocked.pdf"
+        doc.save(copy)
+        yield copy
 
 
 def open_pdf(src: Path):
@@ -34,7 +93,7 @@ def open_pdf(src: Path):
     return _open(src)
 
 
-def render_page(doc, index: int, dpi: int = DPI, alpha: bool = False):
+def render_page(doc, index: int, dpi: int = 200, alpha: bool = False):
     """Render one page to a Pillow image."""
     from PIL import Image
 
@@ -42,7 +101,7 @@ def render_page(doc, index: int, dpi: int = DPI, alpha: bool = False):
     return Image.open(io.BytesIO(pix.tobytes("png")))
 
 
-def to_images(src: Path, fmt: str, progress: Progress = None, dpi: int = DPI,
+def to_images(src: Path, fmt: str, progress: Progress = None, dpi: int | None = None,
               name_like: Path | None = None) -> Result:
     """One image per page: `Name.jpg`, or `Name 1.jpg`, `Name 2.jpg`, ...
 
@@ -51,22 +110,24 @@ def to_images(src: Path, fmt: str, progress: Progress = None, dpi: int = DPI,
     """
     result = Result()
     name_like = name_like or src
+    chosen = settings.load()
     with _open(src) as doc:
         count = doc.page_count
         if count == 0:
             raise RingConvertError(f"{src.name} has no pages")
         folder = output_dir(name_like, result)
-        for i in range(count):
-            stem = name_like.stem if count == 1 else f"{name_like.stem} {i + 1}"
-            dst = unique_path(folder, stem, fmt)
-            try:
-                save_image(render_page(doc, i, dpi), dst, fmt, quality=90)
-            except BaseException:
-                discard(dst)
-                raise
-            result.outputs.append(dst)
-            if progress:
-                progress((i + 1) / count)
+        try:
+            for i in range(count):
+                procs.check()
+                stem = name_like.stem if count == 1 else f"{name_like.stem} {i + 1}"
+                result.outputs.append(unique_path(folder, stem, fmt))
+                save_image(render_page(doc, i, dpi or chosen.pdf_dpi), result.outputs[-1], fmt,
+                           quality=chosen.image_quality)
+                if progress:
+                    progress((i + 1) / count)
+        except BaseException:
+            discard(*result.outputs)
+            raise
     return result
 
 
@@ -83,19 +144,20 @@ def to_txt(src: Path) -> Result:
 
 
 def to_docx(src: Path, progress: Progress = None) -> Result:
-    pdf2docx = backends.require_module("pdf2docx")
+    if not backends.has_module("pdf2docx"):
+        raise BackendMissing("pdf2docx", backends.HINTS["pdf2docx"])
+    _open(src).close()  # a clear error for a broken or locked file
     result = Result()
     dst = output_path(src, "docx", result=result)
+    task = json.dumps({"src": str(src), "dst": str(dst), "password": _passwords.get(src.resolve())})
+    # The same Python with the same import path, wherever RingConvert runs from.
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
     try:
-        converter = pdf2docx.Converter(str(src))
-        try:
-            converter.convert(str(dst))
-        finally:
-            converter.close()
-    except BaseException as exc:
+        proc = procs.run([sys.executable, "-m", "ringconvert.core.pdf2docx_worker"], input=task, env=env)
+        if proc.returncode != 0:
+            raise RingConvertError(f"PDF to DOCX failed: {proc.stderr.strip()[-300:]}")
+    except BaseException:
         discard(dst)
-        if isinstance(exc, Exception) and not isinstance(exc, RingConvertError):
-            raise RingConvertError(f"PDF to DOCX failed: {exc}") from exc
         raise
     if progress:
         progress(1.0)
@@ -107,8 +169,9 @@ def _save(doc, dst: Path) -> None:
     doc.save(dst, garbage=4, deflate=True, clean=True)
 
 
-def strip_metadata(src: Path, dst: Path) -> None:
+def strip_metadata(src: Path, dst: Path, result: Result) -> None:
     """Remove the info dictionary and XMP metadata."""
+    _note_unlocked(src, result)
     with _open(src) as doc:
         doc.set_metadata({})
         doc.del_xml_metadata()
@@ -206,6 +269,7 @@ def redact(src: Path, rects: list[tuple[int, float, float, float, float]]) -> Re
                     graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED,
                 )
             _clear_orphaned_fields(doc)
+            _note_unlocked(src, result)
             # Redacted files shouldn't leak authorship or earlier revisions either.
             if _remove_leftovers(doc):
                 result.notes.append("Bookmarks and attached files were left out: "
@@ -265,6 +329,7 @@ def annotate(src: Path, shapes: list[dict]) -> Result:
     dst = output_path(src, "pdf", " Annotated", result)
     try:
         with _open(src) as doc:
+            _note_unlocked(src, result)
             for shape in shapes:
                 page = doc[int(shape.get("page", 0))]
                 kind = shape["type"]
@@ -299,6 +364,65 @@ def annotate(src: Path, shapes: list[dict]) -> Result:
         discard(dst)
         raise
     result.outputs.append(dst)
+    return result
+
+
+def join(paths: list[Path], progress: Progress = None) -> Result:
+    """One PDF, " Joined", from PDFs and images in the order given."""
+    pymupdf = backends.require_module("pymupdf")
+    if len(paths) < 2:
+        raise RingConvertError("Joining needs at least two files")
+    result = Result()
+    dst = output_path(paths[0], "pdf", " Joined", result)
+    try:
+        with pymupdf.open() as doc:
+            bookmarks = []
+            for i, path in enumerate(paths):
+                procs.check()
+                if detect(path).kind == "image":
+                    part = pymupdf.open(stream=pdf_bytes(path), filetype="pdf")
+                else:
+                    part = _open(path)
+                    _note_unlocked(path, result)
+                with part:
+                    first = doc.page_count
+                    # A bookmark per file, with the file's own bookmarks under it.
+                    bookmarks.append([1, path.stem, first + 1])
+                    bookmarks += [[level + 1, title, page + first] for level, title, page in part.get_toc()
+                                  if page > 0]
+                    doc.insert_pdf(part)
+                if progress:
+                    progress((i + 1) / len(paths))
+            doc.set_toc(bookmarks)
+            _save(doc, dst)
+    except BaseException:
+        discard(dst)
+        raise
+    result.outputs.append(dst)
+    return result
+
+
+def split(src: Path, progress: Progress = None) -> Result:
+    """One PDF per page: `Name 1.pdf`, `Name 2.pdf`, …"""
+    pymupdf = backends.require_module("pymupdf")
+    result = Result()
+    with _open(src) as doc:
+        if doc.page_count < 2:
+            raise RingConvertError(f"{src.name} has only one page")
+        _note_unlocked(src, result)
+        folder = output_dir(src, result)
+        try:
+            for i in range(doc.page_count):
+                procs.check()
+                result.outputs.append(unique_path(folder, f"{src.stem} {i + 1}", "pdf"))
+                with pymupdf.open() as page:
+                    page.insert_pdf(doc, from_page=i, to_page=i)
+                    _save(page, result.outputs[-1])
+                if progress:
+                    progress((i + 1) / doc.page_count)
+        except BaseException:
+            discard(*result.outputs)
+            raise
     return result
 
 

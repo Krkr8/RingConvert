@@ -4,7 +4,8 @@
 
     python3 scripts/snapshot_dialogs.py OUT_DIR FILE [TOOL ...]
 
-TOOL defaults to every tool with a dialog. Each dialog is opened on FILE and
+TOOL defaults to every tool with a dialog; "settings" and "password" (with a
+locked PDF as FILE) work too. Each dialog is opened on FILE and
 its content saved as OUT_DIR/<tool>.png (transparent outside the panel).
 Opens real windows briefly on the current display; uses a private app ID so
 a running RingConvert isn't affected.
@@ -41,6 +42,19 @@ def snapshot(window: Gtk.Window, path: Path) -> None:
     print(path, flush=True)
 
 
+def open_window(app, name: str, src: Path) -> Gtk.Window | None:
+    if name == "settings":
+        app.show_settings()
+        return app._settings
+    if name == "password":
+        from ringconvert.dialogs.password import PasswordDialog
+
+        dialog = PasswordDialog(app, src, lambda: None)
+        dialog.present()
+        return dialog
+    return open_dialog(app, name, [src])
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         print(__doc__, file=sys.stderr)
@@ -59,7 +73,7 @@ def main() -> int:
             app.quit()
             return GLib.SOURCE_REMOVE
         tool = pending.pop(0)
-        dialog = open_dialog(app, tool, [src])
+        dialog = open_window(app, tool, src)
         if dialog is None:
             status["code"] = 1
             return GLib.SOURCE_CONTINUE

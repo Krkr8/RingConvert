@@ -153,7 +153,7 @@ class Segmented(Gtk.Box):
             button.connect("toggled", self._toggled, option)
             self.append(button)
             self._buttons[option] = button
-        group.set_active(True)
+        self.set_value(options[0])  # quietly: the window isn't built yet
 
     def _toggled(self, button: Gtk.ToggleButton, option: str) -> None:
         if button.get_active() and not self._quiet:

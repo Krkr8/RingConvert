@@ -20,9 +20,11 @@ Latest release: **[1.0.0](https://github.com/Krkr8/RingConvert/releases/tag/v1.0
   - PDF to DOCX, images or plain text
   - office documents (Writer, Calc and Impress formats, DOCX/XLSX/PPTX) and Markdown/HTML/text
   - audio and video (MP4, MKV, WEBM, MOV, GIF, MP3, M4A, WAV, OGG, FLAC)
-- **Tools ring:** Compress, Metadata, Edit, Annotate, Add Background, Crop and Redact. Some run at
-  once; the others open a small editor window.
-- **Batches:** drag several files at once to convert them all.
+- **Tools ring:** Compress, Metadata, Edit, Annotate, Add Background, Crop, Redact, Join and Split.
+  Some run at once; the others open a small editor window.
+- **Batches:** drag several files at once to convert them all, or to join them into one PDF.
+- **Locked PDFs:** RingConvert asks for the password when it needs it.
+- **Settings:** image, video and PDF page quality, and one folder for all results if you like.
 - **Readout and notifications:** the centre of the ring shows the hovered format, the file size, or
   the progress of a long job. When the job ends, a notification has a **Show in Files** button.
 - **Never overwrites:** `Photo.jpg` becomes `Photo.png`, then `Photo 2.png`, and so on. Tools add a
@@ -117,14 +119,31 @@ ffmpeg.
    small editor window.
 5. To cancel, release anywhere outside the ring or press **Esc**.
 
-Tools that work on one file at a time (Crop, Edit, Annotate, Redact) are greyed out when you drag
-several files.
+Tools that work on one file at a time (Crop, Edit, Annotate, Redact, Split) are greyed out when you
+drag several files. Join appears when you drag at least two pictures or PDFs.
+
+### Cancelling a job
+
+Press **Esc** to hide the ring; the job carries on. A notification shows what is still running, with
+a **Cancel** button. Files that are already finished stay, and the unfinished one is removed.
+
+### Settings
+
+<p align="center">
+  <img src="docs/screenshots/settings-dialog.png" width="400" alt="The Settings window">
+</p>
+
+Right-click the RingConvert icon in the app grid and choose **Settings**, press **Ctrl+,** while the
+ring is open, or run `ringconvert --settings`.
 
 ### Keyboard shortcut
 
 **Super+Shift+C** opens the ring at the cursor, or closes it if it's open. Then drag files onto it.
 You can change the key combination in Settings → Keyboard → View and Customize Shortcuts → Custom
 Shortcuts.
+
+Without a mouse: press **Enter** in the ring to choose files, move with the **arrow keys**, then press
+**Enter** again to start. **Shift** switches rings. Screen readers announce each segment.
 
 ### Files right-click menu
 
@@ -153,6 +172,8 @@ and click it.
 | Add BG | images | Puts a screenshot on a gradient, colour or picture, with padding, corners, shadow and ratio | `Name With Background.png` |
 | Crop | images | Free or fixed ratios (1:1, 16:9, 9:16, 4:3, 3:4), exact W × H | `Name Cropped.ext` |
 | Redact | images, PDFs | Black boxes. In PDFs the text, form fields and comments underneath are really removed, not just covered. The copy has no metadata, bookmarks or attached files | `Name Redacted.ext` |
+| Join | two or more images and PDFs | One PDF in the order you selected them, with a bookmark for each file | `First Name Joined.pdf` |
+| Split | PDFs | One PDF per page | `Name 1.pdf`, `Name 2.pdf`, … |
 
 ### Command line
 
@@ -171,6 +192,9 @@ ringconvert-cli doc.pdf --tool redact --rect 1:72,100,200,20  # page:x,y,w,h in 
 ringconvert-cli photo.jpg --tool metadata                   # list tags
 ringconvert-cli photo.jpg --tool metadata --strip           # → photo Clean.jpg
 ringconvert-cli video.mp4 --tool compress                   # → video Compressed.mp4
+ringconvert-cli scan1.jpg scan2.jpg notes.pdf --tool join   # → scan1 Joined.pdf
+ringconvert-cli book.pdf --tool split                       # → book 1.pdf, book 2.pdf, …
+ringconvert-cli book.pdf --to png --dpi 300 --output-dir ~/Pages    # settings for this run only
 ringconvert-cli --check                                     # which back ends are installed
 ```
 
@@ -181,6 +205,7 @@ ringconvert            # show the ring
 ringconvert --tools    # start on the tools ring
 ringconvert photo.jpg  # ring for that file: hover and click a format
 ringconvert --show     # toggle the ring (what the shortcut runs)
+ringconvert --settings # open the Settings window
 ringconvert --quit     # stop the background service
 ```
 
@@ -200,6 +225,7 @@ ringconvert --quit     # stop the background service
   AVIF loses transparency.
 - Crop, Edit, Annotate and Redact work on every frame of an animated GIF, WEBP or PNG, but only on the
   first page of a multi-page TIFF. The notification says so.
+- The copies made from a locked PDF aren't locked. The notification says so.
 - PDF to DOCX keeps the text and layout as well as pdf2docx can; scanned PDFs have no text to
   extract.
 - The ring and the tool windows are black smoked glass in light and dark mode.
@@ -214,7 +240,7 @@ ringconvert --quit     # stop the background service
 
 This stops the service and removes the shortcut, the autostart entry, D-Bus activation,
 "Open With", the Files menu, the Shell extension (switched off and unloaded at once), the commands
-and any folders the installer created that are now empty. Your converted files, the Fedora packages
+and any folders the installer created that are now empty. Your converted files, your settings (`~/.config/ringconvert`), the Fedora packages
 and the Python libraries pip installed stay; the script prints how to remove those libraries.
 Afterwards, run `nautilus -q` so Files drops the menu. `./uninstall.sh --user-only` does the same
 without calling pip.
